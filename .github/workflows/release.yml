@@ -14,7 +14,10 @@ name: release
 #   releases)
 # - The freshness gate (3-day cooldown) runs before any
 #   `npm ci` so a fresh dep can't execute postinstall during
-#   release
+#   release. 3 days is the security floor of case
+#   security:minimum-age-7-routine-3-security (routine 7 d,
+#   security 3 d); the routine 7 days is held by the Dependabot
+#   cooldown in .github/dependabot.yml.
 
 on:
   push:
@@ -66,7 +69,9 @@ jobs:
 
       # Defense against publish-then-yank supply-chain attacks.
       # Runs before install so a fresh dep can't execute postinstall
-      # hooks even once during a release.
+      # hooks even once during a release. 3 days is the security floor
+      # (case security:minimum-age-7-routine-3-security: routine 7 d,
+      # security 3 d); the routine 7 days is held by Dependabot's cooldown.
       - name: Check dependency freshness (3-day cooldown)
         run: npm run check:dep-freshness
 

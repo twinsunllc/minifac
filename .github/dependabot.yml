@@ -38,11 +38,18 @@
 # a routine major is no longer opened at all for npm, and a security-driven
 # major — or any github-actions major — arrives ungrouped.
 #
-# The npm `cooldown` mirrors `min-release-age=3` in .npmrc and the lockfile gate
-# in scripts/check-dep-freshness.mjs (docs/decisions/0024-CI-Security-Policy.md).
-# Without it, a Monday PR carrying a package published over the weekend fails CI
-# on the freshness check and sits red until someone re-runs it three days later.
-# Cooldown is version-updates-only, so it cannot delay a security update either.
+# Both ecosystems set `cooldown: default-days: 7`: case
+# security:minimum-age-7-routine-3-security (Jami 2026-12-01; SCARIFW-3366) makes a
+# routine bump wait 7 days (168 h) and a security fix 3 days (72 h). The cooldown no
+# longer mirrors `min-release-age=3` in .npmrc and the lockfile gate in
+# scripts/check-dep-freshness.mjs (docs/decisions/0024-CI-Security-Policy.md). Those
+# stay at 3 because they are the security floor: an install-time or lockfile age
+# check cannot tell a routine bump from a security fix, so a 7 there would block a
+# 3-day-old advisory fix. The routine 7 days is held here instead. The cooldown
+# must still be at least the freshness gate's 3, or a Monday PR carrying a package
+# published over the weekend fails CI on the freshness check and sits red until
+# someone re-runs it. Cooldown is version-updates-only, so it cannot delay a
+# security update either.
 version: 2
 
 updates:
@@ -56,9 +63,10 @@ updates:
     open-pull-requests-limit: 5
     labels:
       - dependencies
-    # Matches .npmrc min-release-age=3 / scripts/check-dep-freshness.mjs.
+    # Routine 7 days (case security:minimum-age-7-routine-3-security); .npmrc and
+    # scripts/check-dep-freshness.mjs stay the 3-day security floor. See the header.
     cooldown:
-      default-days: 3
+      default-days: 7
     # Routine majors only. `update-types` does not affect security updates, so a
     # major that resolves an advisory is still opened. Both keys must stay on
     # this one sequence item — see the header comment.
@@ -87,6 +95,9 @@ updates:
     open-pull-requests-limit: 5
     labels:
       - dependencies
+    # Routine 7 days (case security:minimum-age-7-routine-3-security). See the header.
+    cooldown:
+      default-days: 7
     groups:
       # `github/codeql-action/init` and `.../analyze` are two directories of one
       # action, and Dependabot treats each as its own dependency. Ungrouped, it

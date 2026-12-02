@@ -27,6 +27,13 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
 
 ### Security
 
+- **Dependabot waits 7 days for a routine update** (SCARIFW-3366; case
+  security:minimum-age-7-routine-3-security: routine bumps 7 days, security
+  fixes 3 days). `.github/dependabot.yml` sets `cooldown: default-days: 7` on
+  npm (was 3) and on github-actions (had none). `.npmrc`
+  `min-release-age=3` and `scripts/check-dep-freshness.mjs` stay at 3 as the
+  security floor, since neither can tell a routine bump from a security fix;
+  the comments there now say so.
 - **zod 3 → 4** (SCARIFW-2406). zod is now `^4.6.7`, fixing
   [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
   (memory exhaustion validating oversized constrained collections), which has

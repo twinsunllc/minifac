@@ -34,6 +34,9 @@ jobs:
       # Defense against publish-then-yank supply-chain attacks. Runs
       # before install so a fresh dep can't execute postinstall hooks
       # even once. See docs/decisions/0024-CI-Security-Policy.md.
+      # 3 days is the security floor (case security:minimum-age-7-routine-3-security:
+      # routine 7 d, security 3 d); a lockfile check can't tell the two apart, so the
+      # routine 7 days is held by the Dependabot cooldown in .github/dependabot.yml.
       - name: Check dependency freshness (3-day cooldown)
         run: npm run check:dep-freshness
 
