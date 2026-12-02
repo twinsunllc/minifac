@@ -72,6 +72,15 @@ We enforce this in two places:
    (runs before `npm ci`). Catches lockfiles that were committed
    with freshly-published versions.
 
+Case security:minimum-age-7-routine-3-security (2026-12-01,
+SCARIFW-3366) sets two minimum ages: a routine bump waits **7 days
+(168 h)**, a security fix **3 days (72 h)**. Both gates above stay at
+3 days: they cannot tell a routine bump from a security fix, so they
+hold the security floor. The routine 7 days is held by Dependabot's
+`cooldown: default-days: 7` in `.github/dependabot.yml`. A routine
+bump you write by hand should still take a version at least 7 days
+old; only an advisory fix may take one 3 to 6 days old.
+
 If you bump a dep and CI is red on freshness, just wait. For a
 genuine same-day emergency (e.g., a CVE that needs an immediate
 patch), set `MIN_DEP_AGE_DAYS=0` in the workflow with the

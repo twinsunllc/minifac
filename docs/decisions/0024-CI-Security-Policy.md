@@ -88,6 +88,14 @@ the first build step in `ci.yml` (before `npm ci`), and fails if
 any package in `package-lock.json` was published less than
 `MIN_DEP_AGE_DAYS` ago (default 3).
 
+Since case security:minimum-age-7-routine-3-security (2026-12-01,
+SCARIFW-3366) there are two minimum ages: a routine bump waits 7
+days (168 h), a security fix 3 days (72 h). This check stays at 3:
+it reads the whole lockfile and cannot tell a routine bump from a
+security fix, so it is the security floor. The routine 7 days is
+held by Dependabot's `cooldown: default-days: 7`
+(`.github/dependabot.yml`, docs/decisions/0036).
+
 The rationale: most recent supply-chain attacks via npm (the nx
 postinstall worm, several typosquats, the `event-stream`
 incident) were caught and yanked within 24–72 hours of publish.

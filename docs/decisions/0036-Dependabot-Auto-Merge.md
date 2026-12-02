@@ -50,14 +50,19 @@ suppress advisory fixes, invisibly, until an advisory went unpatched.
 exempts security updates but suppresses the patch/minor churn this flow
 exists to clear.
 
-### Cooldown matches the freshness gate
+### Cooldown holds the routine 7 days
 
-The npm ecosystem sets `cooldown: default-days: 3`, mirroring
-`min-release-age=3` in `.npmrc` and `scripts/check-dep-freshness.mjs`
-(0024 rule 4). Without it, a Monday PR carrying a package published
-over the weekend opens red on the freshness check and sits there until
-someone re-runs CI three days later. `cooldown` is version-updates-only
-and so cannot delay a security update.
+Both ecosystems set `cooldown: default-days: 7` (case
+security:minimum-age-7-routine-3-security, 2026-12-01, SCARIFW-3366:
+routine bumps 7 days / 168 h, security fixes 3 days / 72 h). Until
+SCARIFW-3366 the npm cooldown was 3, mirroring `min-release-age=3` in
+`.npmrc` and `scripts/check-dep-freshness.mjs` (0024 rule 4). Those two
+stay at 3: they cannot tell a routine bump from a security fix, so they
+hold the security floor, and the cooldown holds the routine 7. The
+cooldown must not drop below the freshness gate's 3, or a Monday PR
+carrying a package published over the weekend opens red on the
+freshness check and sits there until someone re-runs CI. `cooldown` is
+version-updates-only and so cannot delay a security update.
 
 ### Auto-merge: patch always, minor only above 1.0.0, never major
 
