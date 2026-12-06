@@ -79,6 +79,8 @@ Resolution order for `<thing>`:
 | Flag | Default | Description |
 |---|---|---|
 | `--in-place` | off | Skip [[Worktree]] creation; run the factory in the current working directory |
+| `--cleanup-worktree` | off | Remove the run's worktree when the run succeeds (`git worktree remove`, never `--force`; the branch is kept). Overrides `MINIFAC_WORKTREE_CLEANUP` and the project's `worktrees.cleanup`. Also applies with `--resume`. See [[0056-Worktree-Cleanup-On-Success]] |
+| `--keep-worktree` | off | Keep the run's worktree whatever the cleanup setting. Beats every other setting. Also applies with `--resume` |
 | `--raw` | off (auto) | Force raw `[nodeId] line` output even when stdout is a TTY |
 | `--tui` | off (auto) | Force the interactive [[Run-TUI]] even when stdout is not a TTY |
 | `--force` | off | Override a blocked-deps refusal. Does **not** bypass cycle detection |
@@ -102,6 +104,39 @@ carries a budget elsewhere) still runs, after one stderr line per cycle:
 ```
 warning: /abs/path/f9.yaml: Cycle implement → review → implement is not covered by a budget: add `max_traversals` to the on_failure edge review → implement, or `max_iterations` to a node in the cycle.
 ```
+
+#### Removing a succeeded run's worktree
+
+Off by default: every run's worktree is kept, as it always was. To turn
+it on for a project, put this in `factory.yaml` or `.minifac/config.yaml`
+(not both):
+
+```yaml
+worktrees:
+  cleanup: on_success   # or: never (the default)
+```
+
+Per run, `--cleanup-worktree` or `MINIFAC_WORKTREE_CLEANUP=on_success`
+turns it on, and `MINIFAC_WORKTREE_CLEANUP=never` turns it off over the
+project's setting. `--keep-worktree` / `MINIFAC_KEEP_WORKTREE=1` keeps
+the worktree whatever else says. Precedence: keep > `--cleanup-worktree`
+> `MINIFAC_WORKTREE_CLEANUP` > the project file > `never`.
+
+With cleanup on, only a run that ends `succeeded` loses its worktree
+(`git worktree remove`, then `git worktree prune`). The branch, the
+`runs.db` record and `$MINIFAC_HOME/outputs/<run-id>/` stay. The worktree
+is kept when the run failed for any reason (including a node that
+escalated, a budget exhaustion or a quit), was parked, or still has
+modified or untracked files, which git refuses to remove without
+`--force`. Each decision prints one line, and `minifac runs show <id>`
+prints it again from the event log:
+
+```
+[run] worktree removed: /Users/me/.minifac/worktrees/run-add-login-3f9a1c; branch run/add-login-3f9a1c kept
+[run] worktree kept: /Users/me/.minifac/worktrees/run-add-login-77b20e: the run failed (node_failed); kept for inspection and `minifac run --resume`
+```
+
+See [[0056-Worktree-Cleanup-On-Success]].
 
 #### Resuming a parked run
 
@@ -161,6 +196,8 @@ and [[Auto-Mode]] → "Cleanliness gate".
 | Variable | Description |
 |---|---|
 | `MINIFAC_HOME` | Override the minifac state root (default `~/.minifac`). Affects where worktrees, locks, and `runs.db` are stored |
+| `MINIFAC_WORKTREE_CLEANUP` | `never` or `on_success`: the worktree cleanup policy for this run, over the project's `worktrees.cleanup` and under `--cleanup-worktree`. Any other value refuses the run |
+| `MINIFAC_KEEP_WORKTREE` | Set (to anything but empty, `0`, `false`, `no`) to keep every run's worktree, like `--keep-worktree` |
 | `LANG` / `LC_ALL` / `LC_CTYPE` | Picked up by the TUI glyph selector; a UTF-8 locale enables Unicode spinners and status glyphs |
 
 ### Examples
@@ -665,6 +702,8 @@ degradation. See [[Auto-Mode]] → "Cleanliness gate" and
 | `--json` | off | Emit log lines as one JSON object per line (includes a `startup` event with resolved options) |
 | `--force` | off | On first `SIGINT`/`SIGTERM`, kill in-flight child executors instead of waiting for them to finish |
 | `--strict-budgets` | off | A brief whose factory has a cycle that carries no budget fails its run at factory load (`completed status=failed reason=factory load: …`) instead of logging a `load-warning` event and running. See [[0053-Loop-Budgets-Per-Cycle]] |
+| `--cleanup-worktree` | off | Remove each run's worktree when it succeeds. See `minifac run --cleanup-worktree` and [[0056-Worktree-Cleanup-On-Success]] |
+| `--keep-worktree` | off | Keep each run's worktree whatever the cleanup setting |
 
 ### Exit codes
 

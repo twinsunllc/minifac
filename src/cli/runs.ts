@@ -305,6 +305,13 @@ function renderEvent(e: StoredEvent, stored: StoredRun, input: ShowActionInput):
     input.io.stderr.write(
       `[status] ${e.nodeId ?? "?"} iter=${e.iteration}: ${payload?.status ?? "?"}\n`,
     );
+    return;
+  }
+  if (e.kind === "runner-action") {
+    // A node-less runner action is about the run as a whole, such as the
+    // worktree removed or kept when it ended (ADR 0056).
+    const where = e.nodeId === null ? "" : `${e.nodeId} iter=${e.iteration}: `;
+    input.io.stderr.write(`[runner] ${where}${payload?.line ?? ""}\n`);
   }
 }
 

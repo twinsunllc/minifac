@@ -17,6 +17,14 @@ import type { RunResult } from "../runner/result.js";
 import { ResumeStateError, resumeStateFromStore } from "../runner/resume.js";
 import { runFactory } from "../runner/run.js";
 import type { RunStore, StoredRun } from "../storage/run-store.js";
+import {
+  type ResolvedCleanupPolicy,
+  cleanupRunWorktree,
+  formatWorktreeOutcome,
+  recordWorktreeOutcome,
+  resolveCleanupPolicy,
+} from "../worktree/cleanup.js";
+import { loadWorktreeConfig } from "../worktree/config.js";
 
 /** Shortest run-id prefix `--resume` accepts, matching `minifac merge`. */
 const MIN_PREFIX_LENGTH = 6;
@@ -34,6 +42,12 @@ export interface ResumeRunOptions {
   cwd: string;
   /** `--strict-budgets`: refuse a factory with an uncovered cycle (ADR 0053). */
   strictBudgets?: boolean;
+  /** `--keep-worktree`: keep the run's worktree whatever the cleanup
+   * setting (ADR 0056). */
+  keepWorktree?: boolean;
+  /** `--cleanup-worktree`: remove the run's worktree when the resumed run
+   * succeeds (ADR 0056). */
+  cleanupWorktree?: boolean;
   store: RunStore;
   registry: ExecutorRegistry;
   stdout: NodeJS.WritableStream;
@@ -79,12 +93,33 @@ export async function resumeRunAction(options: ResumeRunOptions): Promise<number
       const st = await stat(row.worktreePath);
       if (!st.isDirectory()) throw new Error("not a directory");
     } catch {
+      const restore =
+        row.branchName !== null && row.branchName.length > 0
+          ? ` (\`git worktree add ${row.worktreePath} ${row.branchName}\`)`
+          : "";
       stderr.write(
-        `Run \`${row.id}\` recorded its worktree at ${row.worktreePath}, which is gone. Resuming would run the node against a tree that never saw the run's work; restore the worktree or re-run the factory from the start.\n`,
+        `Run \`${row.id}\` recorded its worktree at ${row.worktreePath}, which is gone. Resuming would run the node against a tree that never saw the run's work; restore the worktree${restore} or re-run the factory from the start.\n`,
       );
       return 1;
     }
     runCwd = row.worktreePath;
+  }
+
+  // The cleanup policy (ADR 0056), resolved before anything is dispatched so
+  // an invalid setting refuses the resume. An in-place run recorded the
+  // caller's cwd, which is outside the worktrees directory and never removed.
+  let cleanupPolicy: ResolvedCleanupPolicy | undefined;
+  if (row.worktreePath !== null && row.worktreePath.length > 0) {
+    try {
+      cleanupPolicy = await resolveCleanupPolicy({
+        projectRoot: cwd,
+        keep: options.keepWorktree === true,
+        cleanup: options.cleanupWorktree === true,
+      });
+    } catch (err) {
+      stderr.write(`${(err as Error).message}\n`);
+      return 1;
+    }
   }
 
   let feedback: string | undefined;
@@ -178,6 +213,27 @@ export async function resumeRunAction(options: ResumeRunOptions): Promise<number
     skipMarkDone: true,
     ...(options.onEvent ? { onEvent: options.onEvent } : {}),
   });
+
+  if (cleanupPolicy) {
+    try {
+      const config = await loadWorktreeConfig(cwd);
+      const outcome = await cleanupRunWorktree({
+        callerRepoCwd: cwd,
+        worktreePath: runCwd,
+        worktreesDir: config.worktreesDir,
+        branchName: row.branchName,
+        status: result.status,
+        reason: result.reason,
+        policy: cleanupPolicy,
+      });
+      if (outcome) {
+        stderr.write(`[run] ${formatWorktreeOutcome(outcome)}\n`);
+        await recordWorktreeOutcome(store, row.id, outcome);
+      }
+    } catch (err) {
+      stderr.write(`[run] worktree kept: ${runCwd}: ${(err as Error).message}\n`);
+    }
+  }
 
   if (result.status === "succeeded") {
     stderr.write(`[run] succeeded cwd=${runCwd}\n`);

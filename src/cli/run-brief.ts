@@ -7,6 +7,12 @@ import { ExecutorRegistry } from "../executor/registry.js";
 import { type FactoryLoadWarning, type LoadedFactory, loadFactory } from "../factory/loader.js";
 import { runFactory } from "../runner/run.js";
 import type { RunStore } from "../storage/run-store.js";
+import {
+  type ResolvedCleanupPolicy,
+  cleanupRunWorktree,
+  recordWorktreeOutcome,
+  resolveCleanupPolicy,
+} from "../worktree/cleanup.js";
 import { loadWorktreeConfig } from "../worktree/config.js";
 import { gitDefaultBranch, gitRevParseHead, gitWorktreeAdd } from "../worktree/git.js";
 import { appendFailedRun } from "../worktree/journal.js";
@@ -42,6 +48,12 @@ export interface RunBriefAutomatedArgs {
   claimLockFn?: (lockPath: string) => Promise<LockHandle>;
   /** `--strict-budgets`: an uncovered cycle fails the load (ADR 0053). */
   strictBudgets?: boolean;
+  /** `autorun --keep-worktree`: keep the run's worktree whatever the
+   * cleanup setting (ADR 0056). `MINIFAC_KEEP_WORKTREE` is honored either way. */
+  keepWorktree?: boolean;
+  /** `autorun --cleanup-worktree`: remove the worktree of a run that
+   * succeeds (ADR 0056). */
+  cleanupWorktree?: boolean;
   /** Receives each load warning when the factory loads (autorun logs them). */
   onLoadWarning?: (warning: FactoryLoadWarning) => void;
 }
@@ -107,6 +119,19 @@ export async function runBriefAutomated(
       await pruneWorktrees({ config, callerRepoCwd: cwd, options: { lazy: true } });
     } catch {
       // best effort
+    }
+  }
+
+  let cleanupPolicy: ResolvedCleanupPolicy | undefined;
+  if (!briefMode_inPlace) {
+    try {
+      cleanupPolicy = await resolveCleanupPolicy({
+        projectRoot: cwd,
+        keep: args.keepWorktree === true,
+        cleanup: args.cleanupWorktree === true,
+      });
+    } catch (err) {
+      return { status: "failed", runId, reason: `worktree cleanup: ${(err as Error).message}` };
     }
   }
 
@@ -176,6 +201,20 @@ export async function runBriefAutomated(
       ...(effectiveSkipMarkDone ? { skipMarkDone: true } : {}),
       onEvent: args.onEvent ?? (() => undefined),
     });
+    // Apply the opt-in worktree cleanup policy (ADR 0056), before
+    // the lock is released. The outcome goes to the run's event log.
+    if (cleanupPolicy) {
+      const outcome = await cleanupRunWorktree({
+        callerRepoCwd: cwd,
+        worktreePath: runCwd,
+        worktreesDir: config.worktreesDir,
+        branchName,
+        status: result.status,
+        reason: result.reason,
+        policy: cleanupPolicy,
+      });
+      if (outcome) await recordWorktreeOutcome(store, runId, outcome);
+    }
     if (result.status === "failed") {
       try {
         await appendFailedRun({

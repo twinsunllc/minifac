@@ -11,7 +11,36 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-06
+
 ### Added
+
+- **Opt-in removal of a run's worktree when the run succeeds**
+  ([ADR 0056](docs/decisions/0056-Worktree-Cleanup-On-Success.md); case
+  global:disk-cleanup-1206). Off by default: with no setting, every
+  worktree is kept and nothing new is printed, as before. Turn it on per
+  project with `worktrees: { cleanup: on_success }` (values `never`, the
+  default, and `on_success`) in `factory.yaml` or `.minifac/config.yaml`,
+  or per run with `--cleanup-worktree` on `minifac run` (also with
+  `--resume`) and `minifac autorun`, or `MINIFAC_WORKTREE_CLEANUP=on_success`.
+  `--keep-worktree` / `MINIFAC_KEEP_WORKTREE=1` keeps the worktree whatever
+  else says. Precedence: keep > `--cleanup-worktree` >
+  `MINIFAC_WORKTREE_CLEANUP` > the project file > `never`. An invalid value
+  refuses the run (exit 1) before a worktree is cut. With cleanup on, only a
+  `succeeded` run's worktree is removed, by `git worktree remove` (never
+  `--force`) and `git worktree prune`; a failed, escalated, quit or parked
+  run keeps it for `--resume`, and so does a tree with uncommitted files.
+  The branch, the `runs.db` record and the outputs are always kept. Each
+  decision prints `[run] worktree removed: …` or `[run] worktree kept: …:
+  <reason>` and is recorded in the run's event log. A resume of a run whose
+  worktree is gone names the `git worktree add <path> <branch>` that
+  restores it. `runFactory` is unchanged.
+
+### Changed
+
+- **`minifac runs show` prints runner actions** as `[runner] …` (node-less)
+  or `[runner] <node> iter=<n>: …`, including the worktree decision above.
+  They were stored but not printed. `--json` output is unchanged.
 
 - **`library.range`** (SCARIFW-3294). A `library:` declaration may carry an
   optional `range` string, such as `"~> 2.23"`, beside `repo` and `ref`. The
