@@ -36,12 +36,6 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
   worktree is gone names the `git worktree add <path> <branch>` that
   restores it. `runFactory` is unchanged.
 
-### Changed
-
-- **`minifac runs show` prints runner actions** as `[runner] …` (node-less)
-  or `[runner] <node> iter=<n>: …`, including the worktree decision above.
-  They were stored but not printed. `--json` output is unchanged.
-
 - **`library.range`** (SCARIFW-3294). A `library:` declaration may carry an
   optional `range` string, such as `"~> 2.23"`, beside `repo` and `ref`. The
   loader carries it on `LibraryDeclaration` and does not interpret it: the
@@ -53,6 +47,12 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
   Scarif order named one apart from its `base_branch`. The token substitutes
   that value, or the empty string when the brief has none, like
   `{{ brief.base_branch }}`.
+
+### Changed
+
+- **`minifac runs show` prints runner actions** as `[runner] …` (node-less)
+  or `[runner] <node> iter=<n>: …`, including the worktree decision above.
+  They were stored but not printed. `--json` output is unchanged.
 
 ### Security
 
