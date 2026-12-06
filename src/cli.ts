@@ -41,6 +41,12 @@ import { openDefaultRunStore } from "./storage/open.js";
 import type { RunStore } from "./storage/run-store.js";
 import type { createInkAutorunRenderer } from "./tui/autorun-renderer.js";
 import { type InkRunRenderer, createInkRunRenderer } from "./tui/renderer.js";
+import {
+  cleanupRunWorktree,
+  formatWorktreeOutcome,
+  recordWorktreeOutcome,
+  resolveCleanupPolicy,
+} from "./worktree/cleanup.js";
 import { WorktreeConfigError, loadWorktreeConfig } from "./worktree/config.js";
 import { GitError, gitDefaultBranch, gitRevParseHead, gitWorktreeAdd } from "./worktree/git.js";
 import { appendFailedRun } from "./worktree/journal.js";
@@ -166,6 +172,14 @@ export async function runCli(argv: readonly string[], io: CliIO): Promise<number
     .option("--at <node>", "With --resume: the node to resume at")
     .option("--feedback <file>", "With --resume: file holding the human answer to deliver")
     .option("--in-place", "Skip worktree creation; run the factory in the current cwd")
+    .option(
+      "--cleanup-worktree",
+      "Remove the run's worktree when the run succeeds (also MINIFAC_WORKTREE_CLEANUP=on_success; ADR 0056)",
+    )
+    .option(
+      "--keep-worktree",
+      "Keep the run's worktree whatever the cleanup setting (also MINIFAC_KEEP_WORKTREE=1; ADR 0056)",
+    )
     .option("--raw", "Force raw line-prefixed output even when stdout is a TTY")
     .option("--tui", "Force the interactive TUI even when stdout is not a TTY")
     .option("--force", "Override blocked-deps refusal (does not bypass cycle detection)")
@@ -187,6 +201,8 @@ export async function runCli(argv: readonly string[], io: CliIO): Promise<number
           at?: string;
           feedback?: string;
           inPlace?: boolean;
+          cleanupWorktree?: boolean;
+          keepWorktree?: boolean;
           raw?: boolean;
           tui?: boolean;
           force?: boolean;
@@ -259,6 +275,8 @@ export async function runCli(argv: readonly string[], io: CliIO): Promise<number
               ...(opts.feedback !== undefined ? { feedbackPath: opts.feedback } : {}),
               cwd,
               ...(opts.strictBudgets === true ? { strictBudgets: true } : {}),
+              ...(opts.keepWorktree === true ? { keepWorktree: true } : {}),
+              ...(opts.cleanupWorktree === true ? { cleanupWorktree: true } : {}),
               store: resumeStore,
               registry: (io.buildRegistry ?? defaultRegistry)(),
               stdout: io.stdout,
@@ -416,6 +434,27 @@ export async function runCli(argv: readonly string[], io: CliIO): Promise<number
           const briefMode_inPlace =
             brief !== undefined && (brief.frontmatter as { mode?: string }).mode === "in-place";
           const inPlace = opts.inPlace === true || briefMode_inPlace;
+          for (const [flag, value] of [
+            ["--keep-worktree", opts.keepWorktree],
+            ["--cleanup-worktree", opts.cleanupWorktree],
+          ] as const) {
+            if (inPlace && value === true) {
+              io.stderr.write(
+                `${flag} is not meaningful with an in-place run: it has no worktree.\n`,
+              );
+              exitCode = 1;
+              return;
+            }
+          }
+          // Resolved before the worktree exists, so an invalid setting is a
+          // usage error rather than a run that silently keeps its tree.
+          const cleanupPolicy = inPlace
+            ? undefined
+            : await resolveCleanupPolicy({
+                projectRoot: cwd,
+                keep: opts.keepWorktree === true,
+                cleanup: opts.cleanupWorktree === true,
+              });
 
           const config = await loadWorktreeConfig(cwd);
           const repoHash = await computeRepoHash(cwd);
@@ -610,6 +649,24 @@ export async function runCli(argv: readonly string[], io: CliIO): Promise<number
               });
             } catch {
               // journal errors are non-fatal
+            }
+          }
+
+          // Apply the opt-in worktree cleanup policy (ADR 0056). The
+          // lock is still held, so no same-key run can be using the tree.
+          if (cleanupPolicy) {
+            const outcome = await cleanupRunWorktree({
+              callerRepoCwd: cwd,
+              worktreePath: runCwd,
+              worktreesDir: config.worktreesDir,
+              branchName,
+              status: result.status,
+              reason: result.reason,
+              policy: cleanupPolicy,
+            });
+            if (outcome) {
+              io.stderr.write(`[run] ${formatWorktreeOutcome(outcome)}\n`);
+              await recordWorktreeOutcome(store, runId, outcome);
             }
           }
 
@@ -1018,9 +1075,19 @@ export async function runCli(argv: readonly string[], io: CliIO): Promise<number
       "--strict-budgets",
       "Refuse (fail the run of) a factory with a cycle that carries no budget instead of warning (ADR 0053)",
     )
+    .option(
+      "--cleanup-worktree",
+      "Remove each run's worktree when it succeeds (also MINIFAC_WORKTREE_CLEANUP=on_success; ADR 0056)",
+    )
+    .option(
+      "--keep-worktree",
+      "Keep each run's worktree whatever the cleanup setting (also MINIFAC_KEEP_WORKTREE=1; ADR 0056)",
+    )
     .action(
       async (opts: {
         strictBudgets?: boolean;
+        keepWorktree?: boolean;
+        cleanupWorktree?: boolean;
         watch?: string;
         maxConcurrent?: string;
         maxFailures?: string;
@@ -1094,6 +1161,8 @@ export async function runCli(argv: readonly string[], io: CliIO): Promise<number
             ...(noAutoMerge ? { noAutoMerge: true } : {}),
             ...(ffOnly ? { ffOnly: true } : {}),
             ...(opts.strictBudgets === true ? { strictBudgets: true } : {}),
+            ...(opts.keepWorktree === true ? { keepWorktree: true } : {}),
+            ...(opts.cleanupWorktree === true ? { cleanupWorktree: true } : {}),
             outputMode,
           },
           cwd,

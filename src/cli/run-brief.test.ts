@@ -341,3 +341,82 @@ edges:
     }
   });
 });
+
+describe("runBriefAutomated worktree cleanup (ADR 0056)", () => {
+  async function setupWorktreeRepo(executorType: "fake" | "fail") {
+    const { repo, storePath } = await setupRepo(executorType);
+    // Worktree mode: the shared fixture's brief is in-place.
+    await writeFile(
+      path.join(repo, "inputs", "foo.md"),
+      `---\nchange: foo\nfactory: ${executorType}\n---\nbody\n`,
+      "utf8",
+    );
+    return { repo, storePath };
+  }
+  const registry = () => {
+    const r = new ExecutorRegistry();
+    r.register(new FakeExecutor());
+    r.register(new FailingExecutor());
+    return r;
+  };
+  const worktreesDir = () => path.join(process.env.MINIFAC_HOME as string, "worktrees");
+
+  async function runAndRead(
+    executorType: "fake" | "fail",
+    flags: { keepWorktree?: boolean; cleanupWorktree?: boolean },
+  ): Promise<{ status: string; dirs: string[]; lines: string[]; branches: string }> {
+    const { repo, storePath } = await setupWorktreeRepo(executorType);
+    const store = SqliteRunStore.open(storePath);
+    try {
+      const result = await runBriefAutomated({
+        brief: await loadBrief("foo", repo),
+        cwd: repo,
+        store,
+        buildRegistry: registry,
+        ...flags,
+      });
+      const events = await store.getRunEvents(result.runId, { kind: "runner-action" });
+      const lines = events
+        .filter((e) => e.nodeId === null)
+        .map((e) => (e.payload as { line: string }).line);
+      const { readdir } = await import("node:fs/promises");
+      const dirs = (await readdir(worktreesDir())).filter((d) => d.startsWith("run-"));
+      const branches = spawnSync("git", ["branch", "--list", "run/foo-*"], {
+        cwd: repo,
+        encoding: "utf8",
+      }).stdout;
+      return { status: result.status, dirs, lines, branches };
+    } finally {
+      await store.close();
+    }
+  }
+
+  it("keeps a succeeded run's worktree by default and records nothing", async () => {
+    const r = await runAndRead("fake", {});
+    expect(r.status).toBe("succeeded");
+    expect(r.dirs.length).toBe(1);
+    expect(r.lines).toEqual([]);
+  });
+
+  it("cleanupWorktree removes a succeeded run's worktree, keeps its branch, and logs it", async () => {
+    const r = await runAndRead("fake", { cleanupWorktree: true });
+    expect(r.status).toBe("succeeded");
+    expect(r.dirs).toEqual([]);
+    expect(r.branches).toMatch(/run\/foo-[0-9a-f]{6}/);
+    expect(r.lines).toEqual([expect.stringMatching(/^worktree removed: .*; branch run\/foo-/)]);
+  });
+
+  it("cleanupWorktree keeps a failed run's worktree and logs why", async () => {
+    const r = await runAndRead("fail", { cleanupWorktree: true });
+    expect(r.status).toBe("failed");
+    expect(r.dirs.length).toBe(1);
+    expect(r.lines).toEqual([expect.stringMatching(/^worktree kept: .*the run failed/)]);
+  });
+
+  it("keepWorktree beats cleanupWorktree", async () => {
+    const r = await runAndRead("fake", { keepWorktree: true, cleanupWorktree: true });
+    expect(r.status).toBe("succeeded");
+    expect(r.dirs.length).toBe(1);
+    expect(r.lines).toEqual([expect.stringMatching(/: --keep-worktree$/)]);
+  });
+});

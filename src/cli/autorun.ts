@@ -60,6 +60,12 @@ export interface AutorunOptions {
   /** `--strict-budgets`: a factory with an uncovered cycle fails its run at
    *  load instead of logging a `load-warning` event (ADR 0053). */
   strictBudgets?: boolean;
+  /** `--keep-worktree`: keep every run's worktree, whatever the cleanup
+   *  setting (ADR 0056). */
+  keepWorktree?: boolean;
+  /** `--cleanup-worktree`: remove the worktree of each run that succeeds
+   *  (ADR 0056). */
+  cleanupWorktree?: boolean;
   /** Pre-resolved output mode from `pickOutputMode`. When omitted, the
    *  action falls back to raw. The CLI layer is responsible for picking
    *  the mode (and for refusing `--raw` + `--tui` / `--tui` + `--json`
@@ -113,6 +119,8 @@ interface ResolvedOptions {
   noAutoMerge: boolean;
   ffOnly: boolean;
   strictBudgets: boolean;
+  keepWorktree: boolean;
+  cleanupWorktree: boolean;
   outputMode: "raw" | "tui";
 }
 
@@ -344,6 +352,8 @@ function validateOptions(
       noAutoMerge: options.noAutoMerge === true,
       ffOnly: options.ffOnly === true,
       strictBudgets: options.strictBudgets === true,
+      keepWorktree: options.keepWorktree === true,
+      cleanupWorktree: options.cleanupWorktree === true,
       outputMode: options.outputMode ?? "raw",
     },
   };
@@ -355,6 +365,8 @@ function buildDefaultRunFactory(
   buildRegistry: (() => ExecutorRegistry) | undefined,
   skipMarkDone: boolean,
   strictBudgets: boolean,
+  keepWorktree: boolean,
+  cleanupWorktree: boolean,
   onLoadWarning: (change: string, warning: FactoryLoadWarning) => void,
 ): AutorunRunFactory {
   return (args: RunFactoryArgs) => {
@@ -368,6 +380,8 @@ function buildDefaultRunFactory(
       ...(args.onRunEvent ? { onEvent: args.onRunEvent } : {}),
       ...(skipMarkDone ? { skipMarkDone: true } : {}),
       ...(strictBudgets ? { strictBudgets: true } : {}),
+      ...(keepWorktree ? { keepWorktree: true } : {}),
+      ...(cleanupWorktree ? { cleanupWorktree: true } : {}),
       onLoadWarning: (w) => onLoadWarning(args.brief.frontmatter.change, w),
     }).then((result) => ({
       status: result.status,
@@ -447,6 +461,8 @@ export async function autorunAction(input: AutorunActionInput): Promise<number> 
       input.buildRegistry,
       !resolved.noAutoMerge,
       resolved.strictBudgets,
+      resolved.keepWorktree,
+      resolved.cleanupWorktree,
       (change, warning) => {
         const ev: AutorunEvent = { kind: "load-warning", ts: now(), change, warning };
         emit(ev);

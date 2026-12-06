@@ -53,6 +53,21 @@ Triggered manually via `minifac prune` (with `--all`, `--merged`,
 `--older-than 30d`, `--failed` flags) and lazily at the start of
 every `minifac run` invocation.
 
+### Removal on success (opt-in)
+
+A run can remove its own worktree when it succeeds (see
+[[0056-Worktree-Cleanup-On-Success]]). Off by default. Turn it on per
+project with `worktrees: { cleanup: on_success }` in `factory.yaml` or
+`.minifac/config.yaml`, or per run with `--cleanup-worktree` /
+`MINIFAC_WORKTREE_CLEANUP=on_success`. `--keep-worktree` /
+`MINIFAC_KEEP_WORKTREE=1` keeps it whatever else says.
+
+Only a `succeeded` run loses its worktree, via `git worktree remove`
+(never `--force`, so a tree with uncommitted files is kept). A failed,
+escalated, quit or parked run keeps its worktree for `--resume`. The
+branch, the run record and the outputs are always kept. The decision is
+printed and recorded in the run's event log (`minifac runs show <id>`).
+
 ## Opt-out
 
 `--in-place` on `minifac run`, or `mode: in-place` per-brief, runs the
@@ -66,4 +81,5 @@ environments or read-only factories.
 - [[Factory]] — operates inside the worktree
 - [[0009-Worktree-Default]]
 - [[0010-Worktree-Cleanup-Hybrid]]
+- [[0056-Worktree-Cleanup-On-Success]]
 - [[0012-Where-State-Lives]]
