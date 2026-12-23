@@ -60,6 +60,10 @@ export const CommandWithSchema = z
     // inlined step's `with` (ADR 0046), and the consumer that reads it is
     // outside this executor.
     secrets: z.array(z.unknown()).optional(),
+    // Carried, not read, like `secrets`: `none` asks the consumer that runs
+    // the graph (Scarif's worker) to withhold the GitHub credential from the
+    // node. This executor withholds nothing; absent means `write`.
+    github_credential: z.enum(["write", "none"]).optional(),
   })
   .strict()
   .superRefine((val, ctx) => {

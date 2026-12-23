@@ -1,7 +1,7 @@
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Factory } from "../factory/schema.js";
 import {
   CommandExecutor,
@@ -653,6 +653,12 @@ describe("validateCommandWith", () => {
     [{ commands: [{ id: "a", run: "x" }], extra: true }, /^extra: unknown key/],
     [{ commands: [{ id: "a", run: "x", timeout_seconds: 0 }] }, /^commands\[0\]\.timeout_seconds/],
     [{ commands: [{ id: "a", run: "x", expect: { exit: [] } }] }, /^commands\[0\]\.expect\.exit/],
+    [{ commands: [{ id: "a", run: "x" }], github_credential: "read_only" }, /^github_credential: /],
+    [{ commands: [{ id: "a", run: "x" }], github_credential: null }, /^github_credential: /],
+    [
+      { commands: [{ id: "a", run: "x", github_credential: "none" }] },
+      /^commands\[0\]\.github_credential: unknown key/,
+    ],
   ])("rejects %j", (withValue, re) => {
     expect(validateCommandWith(withValue)).toMatch(re);
   });
@@ -663,6 +669,7 @@ describe("validateCommandWith", () => {
         continue_on_red: true,
         result_from: "b",
         secrets: ["TOKEN"],
+        github_credential: "none",
         commands: [
           {
             id: "a",
@@ -676,6 +683,29 @@ describe("validateCommandWith", () => {
         ],
       }),
     ).toBeNull();
+  });
+
+  it.each(["none", "write"])("accepts github_credential: %s", (github_credential) => {
+    expect(
+      validateCommandWith({ commands: [{ id: "a", run: "x" }], github_credential }),
+    ).toBeNull();
+  });
+});
+
+describe("CommandExecutor with github_credential", () => {
+  it("runs as it does without the key: nothing is withheld here", async () => {
+    const commands = [{ id: "a", run: 'printf "[%s]" "$MINIFAC_TEST_GH"' }];
+    vi.stubEnv("MINIFAC_TEST_GH", "kept");
+    try {
+      const plain = await runNode({ commands });
+      const none = await runNode({ commands, github_credential: "none" });
+      for (const out of [plain, none]) {
+        expect(out.status).toBe("succeeded");
+        expect(out.result.commands[0]?.stdout_tail).toContain("[kept]");
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
