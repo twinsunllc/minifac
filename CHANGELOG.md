@@ -19,6 +19,12 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
   `with.github_credential`. minifac withholds nothing itself: `none` is for a
   consumer that builds the node's environment, such as Scarif's worker, which
   reads it to run the node's commands without the GitHub credential.
+- **`github_credential` on `executor: claude`** (SCARIFW-3614). A claude
+  node's or step's `with:` accepts `github_credential: none` or `write`,
+  carried unread: the argv, the spawn options and the stdin envelope are the
+  same as without it. Any other value fails dispatch with `invalid_with`
+  naming `github_credential`. minifac withholds nothing itself: `none` is for
+  a consumer that builds the node's environment, such as Scarif's worker.
 
 ## [0.5.0] — 2026-12-06
 
