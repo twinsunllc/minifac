@@ -63,6 +63,12 @@ Every command's environment carries `MINIFAC_BASE_SHA`, the commit
 none, and `GIT_NO_REPLACE_OBJECTS=1`, so git ignores `refs/replace/*`
 (SCARIFW-3607). Both replace a value inherited from the environment.
 
+It also carries `PYTHONDONTWRITEBYTECODE=1` and a `PYTHONPYCACHEPREFIX` naming an
+empty temporary directory made for that command and removed when it ends. Python
+then neither reads nor writes a `__pycache__`, which the [[Runner]]'s code-tree
+check skips ([[0058-Code-Tree-Digests-Before-Command-Nodes]]). Both replace an
+inherited value too.
+
 `result.json` holds the merged keys plus `commands`, one entry per command
 reached: `id`, `exit_code`, `signal`, `duration_ms`, `host_missing`,
 `timed_out`, `met`, and `stdout_tail` / `stderr_tail` (each at most 8192
@@ -184,3 +190,4 @@ new file plus registration; the runner is unchanged. Formal abstraction
 - [[0007-Sentinel-Runner-Injects]]
 - [[0051-Command-Executor]]
 - [[0052-On-Error-Edges]]
+- [[0058-Code-Tree-Digests-Before-Command-Nodes]]

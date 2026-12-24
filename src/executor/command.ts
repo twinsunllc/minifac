@@ -14,7 +14,18 @@
 
 import { type ChildProcess, spawn as nodeSpawn } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
-import { access, mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { z } from "zod";
@@ -522,6 +533,11 @@ function isWithin(parent: string, child: string): boolean {
   return rel === "" || (!rel.startsWith(`..${path.sep}`) && rel !== ".." && !path.isAbsolute(rel));
 }
 
+/** Remove a temporary directory. One left behind fails no command. */
+async function removeQuietly(dir: string | null): Promise<void> {
+  if (dir !== null) await rm(dir, { recursive: true, force: true }).catch(() => {});
+}
+
 async function writeResultAtomically(outputsDir: string, value: unknown): Promise<void> {
   await mkdir(outputsDir, { recursive: true });
   const final = path.join(outputsDir, "result.json");
@@ -572,6 +588,7 @@ export class CommandExecutor implements NodeExecutor {
     let lastReason: string | null = null;
     let resultFromStdout: string | null | undefined;
     let running: RunningCommand | null = null;
+    let pycacheDir: string | null = null;
     let aborted = false;
 
     try {
@@ -589,6 +606,14 @@ export class CommandExecutor implements NodeExecutor {
 
         const toolMissing =
           cmd.tool !== undefined && (await resolveTool(cmd.tool, cwd, env.PATH)) === null;
+        if (!toolMissing) {
+          // ADR 0058: the runner's code-tree check skips `__pycache__`, so
+          // Python must not read one. An empty directory of the command's own
+          // stands in for every `__pycache__`, whatever `ctx.commandEnv` says.
+          pycacheDir = await mkdtemp(path.join(tmpdir(), "minifac-pycache-"));
+          env.PYTHONPYCACHEPREFIX = pycacheDir;
+          env.PYTHONDONTWRITEBYTECODE = "1";
+        }
         // A cancelled run starts nothing more. Checked after the last await
         // before the spawn, which attaches the abort listener synchronously.
         if (ctx.abortSignal?.aborted) {
@@ -621,6 +646,8 @@ export class CommandExecutor implements NodeExecutor {
           for await (const event of running.events) yield event;
           const out = await running.outcome;
           running = null;
+          await removeQuietly(pycacheDir);
+          pycacheDir = null;
           spawnError = out.spawnError;
           cmdAborted = out.aborted;
           if (out.lastReason !== null) lastReason = out.lastReason;
@@ -660,6 +687,7 @@ export class CommandExecutor implements NodeExecutor {
       // Reached early only when the consumer stopped iterating: leave nothing
       // of the current command behind.
       if (running !== null) killGroup(running.pid, "SIGKILL");
+      await removeQuietly(pycacheDir);
     }
     if (aborted && firstRed === null) firstRed = "aborted";
     if (aborted) errored = true;
