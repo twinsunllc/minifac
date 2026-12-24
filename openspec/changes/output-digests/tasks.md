@@ -10,6 +10,7 @@
 
 - [x] 2.1 `src/runner/substitute.ts`: verify before a path or `:read`
       substitution
+- [x] 2.2 `src/runner/run.ts`: verify every prior output before each dispatch
 
 ## 3. Storage
 

@@ -85,15 +85,15 @@ Missing prior results, missing keys, or `null`-outputs entries
 substitute the empty string (same convention as missing-optional
 brief / inputs fields).
 
-Both output tokens are checked against the SHA-256 the runner recorded when
-the producing node ended ([[0057-Output-Digests-Over-Read-Only-Outputs]]).
-If the output has changed since, or is gone, the node that binds the token
-fails before it is dispatched, with `output changed after its node finished
-(node "…", output "…", path "…", expected sha256 …, found …)`. So a node must
-not edit an earlier node's output in place: it declares its own. The check is
-made when the token is substituted; a consumer that opens a path later is not
-covered, nor is a path taken from the prior-results preamble instead of a
-token.
+Before it dispatches a node, the runner checks every output of every earlier
+dispatch against the SHA-256 it recorded when the producing node ended
+([[0057-Output-Digests-Over-Read-Only-Outputs]]). If one has changed since, or
+is gone, the node about to start fails instead, with `output changed after its
+node finished (node "…", output "…", path "…", expected sha256 …, found …)`.
+That holds whether the node names the output in a token, opens a path it finds
+in the prior-results preamble, or uses neither. So a node must not edit or
+delete an earlier node's output: it declares its own. A file changed after the
+check, while the reading node runs, is not caught for that node.
 
 A node's outputs are addressable **whether it succeeded or failed**
 ([[0041-Failed-Node-Outputs]]). A verdict that routes by failing —

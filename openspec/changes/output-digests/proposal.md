@@ -10,9 +10,9 @@ a node after that read the replacement as if the first node had written it
 
 - **ADDED** `graph-runner` "Output digests": each indexed output carries the
   SHA-256 of what its node finished with.
-- **ADDED** `graph-runner` "Substitution refuses a changed output": a
-  `priorResults.<id>.outputs.<key>` token, with or without `:read`, fails the
-  consuming node when the output no longer matches its digest.
+- **ADDED** `graph-runner` "A changed output refuses the next dispatch": before
+  each dispatch every earlier output is checked, whether or not the node names
+  it in a token, and one that no longer matches its digest fails that node.
 - **ADDED** `run-storage` "Schema v7 adds `sha256` to `node_outputs`", so the
   check survives a park and resume.
 
@@ -22,12 +22,11 @@ Why a digest and not a read-only directory: ADR 0057.
 
 - `src/factory/schema.ts`, `src/runner/outputs.ts`, `src/runner/substitute.ts`,
   `src/runner/run.ts`, `src/runner/resume.ts`, `src/storage/`, and their tests.
-- A factory in which a later node edits an earlier node's output in place, and
-  a node after that consumes it, now fails at the consumer. Such a node has to
-  declare its own output.
+- A factory in which a later node edits or deletes an earlier node's output now
+  fails at the node after it. Such a node has to declare its own output.
 - A `RunStore` that rewrites an output's file while it records the node's end
-  has to update the entry's `sha256`, or the next consumer fails.
+  has to update the entry's `sha256`, or the next node fails.
 - An entry without a `sha256` (a row written before v7, a store or resume
   caller that supplies none) is not checked.
-- Every declared output is read once more when its node ends, and once per
-  token that names it.
+- Every declared output is read once more when its node ends, once before each
+  later dispatch, and once per token that names it.

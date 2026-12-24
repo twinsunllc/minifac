@@ -14,6 +14,7 @@ import {
   substituteBriefTokens,
   substituteForShell,
   substituteInputs,
+  verifyPriorOutputs,
 } from "./substitute.js";
 
 const BASE_SHA = "a".repeat(40);
@@ -805,5 +806,31 @@ describe("substitute priorResults outputs: tamper check (ADR 0057)", () => {
     await rm(file);
     expect(render(out)).toBe(file);
     expect(() => render(out, ":read")).toThrowError(/^failed to read output for :read/);
+  });
+
+  describe("verifyPriorOutputs", () => {
+    it("passes unchanged outputs, a node without any, and an entry without a sha256", async () => {
+      const legacy = { ...entry("value", file), path: path.join(dir, "gone"), sha256: undefined };
+      expect(() =>
+        verifyPriorOutputs([
+          nodeResult("none", null),
+          nodeResult("a", { legacy, result: entry("value", file) }),
+        ]),
+      ).not.toThrow();
+    });
+
+    it("checks every output of every iteration, not only the first or the latest", async () => {
+      const kept = path.join(dir, "kept.json");
+      await writeFile(kept, "1");
+      const older = nodeResult("a", {
+        kept: entry("value", kept),
+        result: entry("value", file),
+      });
+      const newer = nodeResult("a", { kept: entry("value", kept) }, 2);
+      await writeFile(file, '{"from":"b"}');
+      expect(() => verifyPriorOutputs([newer, older, newer])).toThrowError(
+        /^output changed after its node finished \(node "a", output "result", /,
+      );
+    });
   });
 });

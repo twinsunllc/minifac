@@ -319,6 +319,17 @@ function substitutePriorResults(input: string, subs: Substitutions, emit: Emit):
 }
 
 /**
+ * Verify every output of every prior result, all iterations included, before
+ * a node is dispatched with them (ADR 0057). Throws on the first that changed,
+ * whether or not any token names it.
+ */
+export function verifyPriorOutputs(priorResults: readonly NodeResult[]): void {
+  for (const { nodeId, outputs } of priorResults) {
+    for (const [key, entry] of Object.entries(outputs ?? {})) verifyOutput(nodeId, key, entry);
+  }
+}
+
+/**
  * Throw when an earlier node's output is not what that node finished with
  * (ADR 0057): its digest differs, or it can no longer be read. An entry with
  * no recorded digest is not checked. `content` is the bytes about to be

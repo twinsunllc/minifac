@@ -50,6 +50,7 @@ import {
   TemplateSubstitutionError,
   substitute,
   substituteForShell,
+  verifyPriorOutputs,
 } from "./substitute.js";
 
 export interface RunOptions {
@@ -670,11 +671,15 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
       // the runner-set variables (SCARIFW-3607), keyed by command id, handed
       // to the executor through the RunContext.
       let commandEnv: Record<string, Record<string, string>> | undefined;
-      if ((nodeSubs.brief || nodeSubs.run || nodeSubs.inputs) && node.with) {
-        const nextWith: Record<string, unknown> = { ...node.with };
-        let changed = false;
-        let substitutionFailed = false;
-        try {
+      let substitutionFailed = false;
+      try {
+        // ADR 0057: every output the executor is about to be handed, not only
+        // the ones a token names, because a prompt can send its agent to a
+        // path in the prior-results preamble.
+        verifyPriorOutputs(priorResults);
+        if ((nodeSubs.brief || nodeSubs.run || nodeSubs.inputs) && node.with) {
+          const nextWith: Record<string, unknown> = { ...node.with };
+          let changed = false;
           if (typeof node.with.prompt === "string") {
             nextWith.prompt = substitute(node.with.prompt, nodeSubs);
             changed = true;
@@ -692,45 +697,45 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
               changed = true;
             }
           }
-        } catch (err) {
-          if (err instanceof TemplateSubstitutionError) {
-            // Surface the error and fail the run cleanly.
-            const entry: EmittedEvent = {
-              nodeId,
-              iteration,
-              emittedAt: Date.now() - runStart,
-              event: { kind: "stderr", line: `template substitution error: ${err.message}` },
-            };
-            onEvent?.(entry);
-            await appendStoreEvent(nodeId, iteration, "stderr", entry.event, entry.emittedAt);
-            if (store) {
-              try {
-                await store.recordNodeEnd(runId, nodeId, iteration, {
-                  status: "failed",
-                  outcome: "error",
-                  at: Date.now(),
-                });
-              } catch (err2) {
-                reportStoreError(onEvent, runStart, err2);
-              }
-            }
-            result = {
-              status: "failed",
-              reason: "node_failed",
-              proximateNodeId: nodeId,
-              log,
-              durationMs: Date.now() - runStart,
-            };
-            substitutionFailed = true;
-          } else {
-            throw err;
+          if (changed) {
+            resolvedNode = { ...resolvedNode, with: nextWith };
           }
         }
-        if (substitutionFailed) break;
-        if (changed) {
-          resolvedNode = { ...resolvedNode, with: nextWith };
+      } catch (err) {
+        if (err instanceof TemplateSubstitutionError) {
+          // Surface the error and fail the run cleanly.
+          const entry: EmittedEvent = {
+            nodeId,
+            iteration,
+            emittedAt: Date.now() - runStart,
+            event: { kind: "stderr", line: `template substitution error: ${err.message}` },
+          };
+          onEvent?.(entry);
+          await appendStoreEvent(nodeId, iteration, "stderr", entry.event, entry.emittedAt);
+          if (store) {
+            try {
+              await store.recordNodeEnd(runId, nodeId, iteration, {
+                status: "failed",
+                outcome: "error",
+                at: Date.now(),
+              });
+            } catch (err2) {
+              reportStoreError(onEvent, runStart, err2);
+            }
+          }
+          result = {
+            status: "failed",
+            reason: "node_failed",
+            proximateNodeId: nodeId,
+            log,
+            durationMs: Date.now() - runStart,
+          };
+          substitutionFailed = true;
+        } else {
+          throw err;
         }
       }
+      if (substitutionFailed) break;
 
       // Split run context (ADR 0044): prepended to every prompt-bearing
       // dispatch of a split child or resumed split parent, after substitution

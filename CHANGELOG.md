@@ -15,12 +15,12 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
 
 - **A finished node's outputs are tamper-evident** (SCARIFW-3610, ADR 0057). The
   runner records a SHA-256 of every declared output when its node ends (the
-  outputs index's new `sha256`, kept in runs.db by schema v7), and checks it
-  whenever `{{ priorResults.<id>.outputs.<key> }}`, with or without `:read`, is
-  substituted. An output that changed or disappeared since fails the node that
-  binds it, before it is dispatched, naming the producing node, the output and
-  both digests. A factory whose node edits an earlier node's output in place
-  must declare a new output instead. Outputs recorded without a digest (runs
+  outputs index's new `sha256`, kept in runs.db by schema v7), and checks the
+  outputs of every earlier node before it dispatches the next one, whether or
+  not that node names them in a token. An output that changed or disappeared
+  since fails the node about to start, before it is dispatched, naming the
+  producing node, the output and both digests. A factory whose node edits or
+  deletes an earlier node's output must declare a new output instead. Outputs recorded without a digest (runs
   from before v7) are not checked.
 
 ## [0.7.0] — 2026-12-24

@@ -56,8 +56,8 @@ afterEach(async () => {
 
 const at = (...parts: string[]) => path.join(home, "outputs", RUN_ID, ...parts);
 
-/** a writes a value output (`data`) and a directory output (`logs`), b runs `tamper` from its
- * own outputs directory, c copies what `token` renders to its `got` file. */
+/** a writes a value (`data`), a file (`patch`) and a directory output (`logs`), b runs `tamper`
+ * from its own outputs directory, c copies what `token` renders to its `got` file. */
 async function runAbc(tamper: string, token: string, options: Partial<RunOptions> = {}) {
   const fac = path.join(repo, "fac.yaml");
   await writeFile(
@@ -67,9 +67,10 @@ nodes:
   a:
     uses: minifac:sh
     inputs:
-      script: ${JSON.stringify(`printf '%s' '${FROM_A}' > data.json; mkdir -p logs/sub; echo 1 > logs/one; echo 2 > logs/sub/two`)}
+      script: ${JSON.stringify(`printf '%s' '${FROM_A}' > data.json; echo diff > a.patch; mkdir -p logs/sub; echo 1 > logs/one; echo 2 > logs/sub/two`)}
     outputs:
       data: { type: value, required: true }
+      patch: { type: file, filename: a.patch, required: true }
       logs: { type: directory, required: true }
   b:
     uses: minifac:sh
@@ -104,6 +105,8 @@ edges:
 const READ = "{{ priorResults.a.outputs.data:read }}";
 const PATH = "{{ priorResults.a.outputs.data }}";
 const LOGS = "{{ priorResults.a.outputs.logs }}";
+/** c names no output, as an agent told to open a path from the prior-results preamble does. */
+const NO_TOKEN = "";
 
 describe("a finished node's outputs are tamper-evident", () => {
   it("control: untouched outputs reach the later node", async () => {
@@ -111,6 +114,7 @@ describe("a finished node's outputs are tamper-evident", () => {
       [READ, FROM_A],
       [PATH, () => at("a", "1", "data.json")],
       [LOGS, () => at("a", "1", "logs")],
+      [NO_TOKEN, ""],
     ] as const) {
       const { result, stderr } = await runAbc("true", token);
       expect(stderr).toEqual([]);
@@ -146,7 +150,13 @@ describe("a finished node's outputs are tamper-evident", () => {
     ["directory file changed", LOGS, "echo 3 > ../../a/1/logs/sub/two"],
     ["directory file removed", LOGS, "rm ../../a/1/logs/one"],
     ["directory removed", LOGS, "rm -r ../../a/1/logs"],
-  ])("%s: the consuming node fails and never starts", async (_name, token, tamper) => {
+    ["value rewritten, no token", NO_TOKEN, `printf '%s' '${FROM_B}' > ../../a/1/data.json`],
+    ["value deleted, no token", NO_TOKEN, "rm ../../a/1/data.json"],
+    ["file rewritten, no token", NO_TOKEN, "echo other > ../../a/1/a.patch"],
+    ["file deleted, no token", NO_TOKEN, "rm ../../a/1/a.patch"],
+    ["directory file changed, no token", NO_TOKEN, "echo 3 > ../../a/1/logs/sub/two"],
+    ["directory removed, no token", NO_TOKEN, "rm -r ../../a/1/logs"],
+  ])("%s: the next node fails and never starts", async (_name, token, tamper) => {
     const { result, stderr } = await runAbc(tamper, token);
     expect(result).toMatchObject({
       status: "failed",
@@ -159,12 +169,13 @@ describe("a finished node's outputs are tamper-evident", () => {
   });
 
   it.each([
-    ["tampered with while parked: the resumed consumer fails", FROM_B, "failed"],
-    ["control: untouched while parked", FROM_A, "succeeded"],
-  ])("resumed from SQLite, %s", async (_name, content, status) => {
+    ["tampered with while parked: the resumed consumer fails", READ, FROM_B, "failed"],
+    ["tampered with while parked, no token: the resumed node fails", NO_TOKEN, FROM_B, "failed"],
+    ["control: untouched while parked", READ, FROM_A, "succeeded"],
+  ])("resumed from SQLite, %s", async (_name, token, content, status) => {
     const store = SqliteRunStore.open(path.join(home, "runs.db"));
     try {
-      const parked = await runAbc("true", READ, {
+      const parked = await runAbc("true", token, {
         store,
         onNodeBoundary: (b) => (b.nodeId === "c" ? "park" : "continue"),
       });
@@ -172,7 +183,7 @@ describe("a finished node's outputs are tamper-evident", () => {
       writeFileSync(at("a", "1", "data.json"), content);
 
       const resume = await resumeStateFromStore({ store, runId: RUN_ID, at: "c" });
-      const { result, stderr } = await runAbc("true", READ, { resume });
+      const { result, stderr } = await runAbc("true", token, { resume });
       expect(result.status).toBe(status);
       expect(existsSync(at("c", "1", "got"))).toBe(status === "succeeded");
       expect(stderr.join("\n")).toMatch(
