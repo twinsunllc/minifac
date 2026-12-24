@@ -698,6 +698,94 @@ describe("ClaudeExecutor with: validation", () => {
   });
 });
 
+describe("ClaudeExecutor with github_credential (SCARIFW-3614)", () => {
+  type SpawnFn = NonNullable<ConstructorParameters<typeof ClaudeExecutor>[0]>["spawn"];
+
+  async function runRecording(withValue: Record<string, unknown>) {
+    const calls: Array<{ bin: string; args: readonly string[]; opts: unknown; stdin: string }> = [];
+    const spawn: SpawnFn = (bin, args, opts) => {
+      const c = makeFakeChild();
+      setImmediate(() => {
+        c.emitOutput(resultEventLine("done\nMINIFAC_STATUS: succeeded"));
+        c.finish(0);
+        calls.push({ bin, args, opts, stdin: c.stdinWritten });
+      });
+      return c as unknown as ReturnType<typeof import("node:child_process").spawn>;
+    };
+    const events = await collect(
+      new ClaudeExecutor({ spawn }),
+      makeNode({ with: withValue }),
+      makeCtx(),
+    );
+    return { events, calls };
+  }
+
+  it.each(["none", "write"])(
+    "runs with github_credential: %s exactly as it does without the key",
+    async (github_credential) => {
+      const plain = await runRecording({ prompt: "hi" });
+      const keyed = await runRecording({ prompt: "hi", github_credential });
+      expect(plain.events.at(-1)).toMatchObject({ kind: "status", status: "succeeded" });
+      expect(keyed.events.at(-1)).toMatchObject({ kind: "status", status: "succeeded" });
+      expect(keyed.calls).toHaveLength(1);
+      expect(keyed.calls[0]).toEqual(plain.calls[0]);
+      expect(keyed.calls[0]?.opts).toEqual({ cwd: "/tmp" });
+      expect(keyed.calls[0]?.args.join(" ")).not.toContain("github");
+    },
+  );
+
+  it.each([["read_only"], [null], [1], ["WRITE"]])(
+    "rejects github_credential %j with invalid_with naming the key and spawns no child",
+    async (github_credential) => {
+      let spawned = false;
+      const executor = new ClaudeExecutor({
+        spawn: () => {
+          spawned = true;
+          const c = makeFakeChild();
+          setImmediate(() => c.finish(0));
+          return c as unknown as ReturnType<typeof import("node:child_process").spawn>;
+        },
+      });
+      const events = await collect(
+        executor,
+        makeNode({ with: { prompt: "hi", github_credential } }),
+        makeCtx(),
+      );
+      expect(spawned).toBe(false);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        kind: "status",
+        status: "failed",
+        outcome: "error",
+        meta: { reason: "invalid_with" },
+      });
+      const meta = (events[0] as { meta: { error: unknown } }).meta;
+      expect(JSON.stringify(meta.error)).toContain("github_credential");
+    },
+  );
+
+  it("still rejects an unrelated unknown key (the schema stays strict)", async () => {
+    const { events, calls } = await runRecording({
+      prompt: "hi",
+      github_credential: "none",
+      extra: true,
+    });
+    expect(calls).toHaveLength(0);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      kind: "status",
+      status: "failed",
+      meta: { reason: "invalid_with" },
+    });
+  });
+
+  it("buildCliArgs ignores the key", () => {
+    expect(buildCliArgs({ prompt: "hi", github_credential: "none" })).toEqual(
+      buildCliArgs({ prompt: "hi" }),
+    );
+  });
+});
+
 /** Build one stream-json `result` event line for the test stdout. */
 function resultEventLine(resultText: string): string {
   return JSON.stringify({ type: "result", result: resultText });

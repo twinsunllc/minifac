@@ -33,6 +33,7 @@ in the [[Runs-DB]].
 | `permission_mode` | `default`, `accept_edits`, `bypass_permissions` |
 | `allowed_tools` | Allowlist when permission_mode is restrictive |
 | `add_dirs` | Additional read/write directories beyond `cwd` |
+| `github_credential` | Optional, `write` or `none`; carried unread. `none` asks the consumer that builds the node's environment (Scarif's worker) to withhold the GitHub credential; minifac itself withholds nothing |
 
 YAML keys are snake_case; the claude CLI maps to camelCase
 internally (`bypass_permissions` → `bypassPermissions`).

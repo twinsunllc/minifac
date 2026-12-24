@@ -11,6 +11,8 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-24
+
 ### Added
 
 - **`github_credential` on `executor: command`** (SCARIFW-3604). A command
@@ -28,6 +30,12 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
   `MINIFAC_BASE_SHA` (empty when absent) and also gets
   `GIT_NO_REPLACE_OBJECTS=1`, so git ignores `refs/replace/*`; both override a
   value inherited from the environment. The `minifac` CLI passes no base.
+- **`github_credential` on `executor: claude`** (SCARIFW-3614). A claude
+  node's or step's `with:` accepts `github_credential: none` or `write`,
+  carried unread: the argv, the spawn options and the stdin envelope are the
+  same as without it. Any other value fails dispatch with `invalid_with`
+  naming `github_credential`. minifac withholds nothing itself: `none` is for
+  a consumer that builds the node's environment, such as Scarif's worker.
 
 ## [0.5.0] — 2026-12-06
 
@@ -613,7 +621,9 @@ Initial public release.
   (`scripts/check-dep-freshness.mjs`)
 - npm publish gated through OIDC trusted publisher with provenance
 
-[Unreleased]: https://github.com/twinsunllc/minifac/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/twinsunllc/minifac/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/twinsunllc/minifac/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/twinsunllc/minifac/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/twinsunllc/minifac/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/twinsunllc/minifac/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/twinsunllc/minifac/compare/v0.1.3...v0.2.0

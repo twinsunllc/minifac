@@ -91,6 +91,10 @@
 // `{ kind: "status", status: "failed", meta: { reason: "invalid_with", ... } }`
 // event with NO child spawn.
 //
+// `github_credential` (`write` or `none`) is accepted and carried unread: it
+// changes neither the argv nor the spawn options. Any other value is
+// `invalid_with`.
+//
 // ## Status precedence — sentinel beats exit code
 //
 // The terminal status is derived in this order:
@@ -192,6 +196,11 @@ const WithSchema = z
     // suppresses the appended block. Response-side parsing is unaffected
     // by this knob — see `SENTINEL_REGEX` below.
     emit_sentinel_instructions: z.boolean().optional(),
+    // Carried, not read: `none` asks the consumer that runs the graph
+    // (Scarif's worker) to withhold the GitHub credential from the node.
+    // This executor withholds nothing, emits no flag and adds no env; absent
+    // means `write`.
+    github_credential: z.enum(["write", "none"]).optional(),
   })
   .strict();
 
