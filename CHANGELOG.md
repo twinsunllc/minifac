@@ -19,9 +19,13 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
   outputs of every earlier node before it dispatches the next one, whether or
   not that node names them in a token. An output that changed or disappeared
   since fails the node about to start, before it is dispatched, naming the
-  producing node, the output and both digests. A factory whose node edits or
-  deletes an earlier node's output must declare a new output instead. Outputs recorded without a digest (runs
-  from before v7) are not checked.
+  producing node, the output, the digest recorded and what was found. The size is
+  compared first, so an output replaced by a huge file is refused without being
+  read. A directory output's digest follows symlinks, to files and to
+  directories. A factory whose node edits or deletes an earlier node's output
+  must declare a new output instead. A `RunStore` that rewrites an output while
+  recording the node's end must update the entry's `sha256` and `size`. Outputs
+  recorded without a digest (runs from before v7) are not checked.
 
 ## [0.7.0] — 2026-12-24
 

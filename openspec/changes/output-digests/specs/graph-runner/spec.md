@@ -14,8 +14,14 @@ indexes, whatever the output's type:
   - a regular file: `<relpath>`, a NUL, the digest of its bytes, a newline;
   - a symlink: `<relpath>`, a NUL, `link:`, the digest of the link's target
     string, `:`, the digest of the regular file it resolves to (or `-` when it
-    resolves to none), a newline. A link to a directory SHALL NOT be descended;
+    resolves to none), a newline. A link that resolves to a directory SHALL also
+    be descended, its entries listed under the link's own path;
   - anything else: `<relpath>`, a NUL, `other`, a newline.
+
+  The names in a directory SHALL be walked in sorted order, and a directory
+  reached by more than one path SHALL be listed only at the first, so a cycle of
+  links ends. The entry's `size` SHALL be the total size of the regular files the
+  digest covers.
 
 A present output whose digest cannot be computed SHALL count as unsatisfied and
 SHALL NOT be indexed.
@@ -25,7 +31,7 @@ ended: the runner SHALL validate a node's outputs then even when the nudge loop
 already validated them at a turn boundary.
 
 A `RunStore` MAY rewrite an output's file while it records the node's end only
-if it also sets that entry's `sha256` to the digest of what it wrote. The entry
+if it also sets that entry's `sha256` and `size` to those of what it wrote. The entry
 handed to `recordNodeOutputs` is the one later dispatches verify against.
 
 #### Scenario: Every indexed output carries its digest
@@ -46,8 +52,9 @@ handed to `recordNodeOutputs` is the one later dispatches verify against.
 Before dispatching a node, whatever its executor and whether or not its `with:`
 names an output, the runner SHALL compute again the digest of every output that
 has a `sha256` in the prior results the node would be handed: every output of
-every earlier dispatch, not only each node's latest iteration. When a digest
-differs, or an output is missing, unreadable or no longer a regular file (for
+every earlier dispatch, not only each node's latest iteration. It SHALL compare
+the output's size with the entry's `size` first, and SHALL NOT read the contents
+of one whose size differs. When a size or a digest differs, or an output is missing, unreadable or no longer a regular file (for
 `value` and `file`) or directory (for `directory`), it SHALL fail the node about
 to be dispatched as every substitution error does: the node is recorded
 `failed`, the run ends `node_failed` with that node as `proximateNodeId`, and
@@ -59,7 +66,8 @@ substitute the changed content, a path to it, or the empty string.
 
 The error SHALL read `output changed after its node finished (node "<id>",
 output "<key>", path "<path>", expected sha256 <recorded>, found <found>)`,
-where `<found>` is the digest computed or says why none could be.
+where `<found>` is the digest computed, or `<n> bytes where it finished with <m>`
+when the size differs, or says why the output could not be read.
 
 For `:read`, the bytes verified SHALL be the bytes substituted. A changed output
 that also exceeds the `:read` cap SHALL be reported as changed.
@@ -90,6 +98,17 @@ The check does not cover:
   deletes its `directory` output, and C has no `priorResults` token
 - **THEN** C is not dispatched and the run fails the same way, so an agent that
   opens paths from the prior-results preamble never reads the replacement
+
+#### Scenario: An output replaced by a huge file is refused without reading it
+
+- **WHEN** A's output is replaced by a sparse file far larger than what A wrote
+- **THEN** C fails with both sizes in the error, and the file is not hashed
+
+#### Scenario: A change behind a linked directory is found
+
+- **WHEN** A's `directory` output holds a symlink to a directory, and a file in
+  that directory changes after A ends
+- **THEN** the output counts as changed
 
 #### Scenario: A path token is checked too
 

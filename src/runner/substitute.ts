@@ -2,7 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import type { Brief } from "../brief/loader.js";
 import type { NodeResult } from "../executor/types.js";
 import type { NodeOutputEntry, NodeOutputIndex } from "../factory/schema.js";
-import { digestOutput, sha256Hex } from "./outputs.js";
+import { scanOutput, sha256Hex } from "./outputs.js";
 import type { SplitIntegrationState, SplitState } from "./resume.js";
 
 /** `{{ <ns>.<field>[.<key>...] }}`. The optional dotted sub-path (group 3)
@@ -331,9 +331,11 @@ export function verifyPriorOutputs(priorResults: readonly NodeResult[]): void {
 
 /**
  * Throw when an earlier node's output is not what that node finished with
- * (ADR 0057): its digest differs, or it can no longer be read. An entry with
- * no recorded digest is not checked. `content` is the bytes about to be
- * substituted, so that they and not a second read are what is checked.
+ * (ADR 0057): its size or its digest differs, or it can no longer be read. An
+ * entry with no recorded digest is not checked. `content` is the bytes about to
+ * be substituted, so that they and not a second read are what is checked. The
+ * size is compared before anything is hashed, so an output replaced by a huge
+ * file does not hold the runner's thread while it is read.
  */
 function verifyOutput(
   nodeId: string,
@@ -344,7 +346,11 @@ function verifyOutput(
   if (entry.sha256 === undefined) return;
   let found: string;
   try {
-    found = content === undefined ? digestOutput(entry.type, entry.path) : sha256Hex(content);
+    const { size, digest } =
+      content === undefined
+        ? scanOutput(entry.type, entry.path)
+        : { size: content.length, digest: () => sha256Hex(content) };
+    found = size === entry.size ? digest() : `${size} bytes where it finished with ${entry.size}`;
   } catch (err) {
     found = `nothing readable: ${(err as Error).message}`;
   }

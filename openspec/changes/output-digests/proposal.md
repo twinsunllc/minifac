@@ -12,7 +12,8 @@ a node after that read the replacement as if the first node had written it
   SHA-256 of what its node finished with.
 - **ADDED** `graph-runner` "A changed output refuses the next dispatch": before
   each dispatch every earlier output is checked, whether or not the node names
-  it in a token, and one that no longer matches its digest fails that node.
+  it in a token, and one that no longer matches its size and digest fails that
+  node.
 - **ADDED** `run-storage` "Schema v7 adds `sha256` to `node_outputs`", so the
   check survives a park and resume.
 
@@ -25,7 +26,7 @@ Why a digest and not a read-only directory: ADR 0057.
 - A factory in which a later node edits or deletes an earlier node's output now
   fails at the node after it. Such a node has to declare its own output.
 - A `RunStore` that rewrites an output's file while it records the node's end
-  has to update the entry's `sha256`, or the next node fails.
+  has to update the entry's `sha256` and `size`, or the next node fails.
 - An entry without a `sha256` (a row written before v7, a store or resume
   caller that supplies none) is not checked.
 - Every declared output is read once more when its node ends, once before each

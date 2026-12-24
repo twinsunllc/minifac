@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Brief } from "../brief/loader.js";
 import type { NodeResult } from "../executor/types.js";
 import type { NodeOutputEntry } from "../factory/schema.js";
-import { digestOutput } from "./outputs.js";
+import { scanOutput } from "./outputs.js";
 import {
   PRIOR_RESULTS_READ_CAP,
   TemplateSubstitutionError,
@@ -733,7 +733,8 @@ describe("substitute priorResults outputs: tamper check (ADR 0057)", () => {
   });
 
   function entry(type: NodeOutputEntry["type"], target: string): NodeOutputEntry {
-    return { type, path: target, size: 1, mtime: 1, sha256: digestOutput(type, target) };
+    const { size, digest } = scanOutput(type, target);
+    return { type, path: target, size, mtime: 1, sha256: digest() };
   }
   function render(out: NodeOutputEntry, suffix = ""): string {
     return substitute(`{{ priorResults.a.outputs.result${suffix} }}`, {
@@ -754,7 +755,7 @@ describe("substitute priorResults outputs: tamper check (ADR 0057)", () => {
       await writeFile(file, '{"from":"b"}');
       expect(() => render(out, suffix)).toThrowError(
         new TemplateSubstitutionError(
-          `output changed after its node finished (node "a", output "result", path "${file}", expected sha256 ${out.sha256}, found ${digestOutput("value", file)})`,
+          `output changed after its node finished (node "a", output "result", path "${file}", expected sha256 ${out.sha256}, found ${scanOutput("value", file).digest()})`,
         ),
       );
     },
@@ -790,6 +791,35 @@ describe("substitute priorResults outputs: tamper check (ADR 0057)", () => {
   it(":read of an unchanged output over the cap still names the size", async () => {
     await writeFile(file, "x".repeat(PRIOR_RESULTS_READ_CAP + 1));
     expect(() => render(entry("value", file), ":read")).toThrowError(/output too large/);
+  });
+
+  // Sparse, so it costs no disk; a digest of it would take a second or more, and
+  // the error would then name one.
+  const HUGE = 1024 ** 3;
+
+  it.each([
+    ["value", ""],
+    ["value", ":read"],
+    ["file", ""],
+  ] as const)(
+    "a %s output replaced by a huge file is refused by size, unread (token suffix %j)",
+    async (type, suffix) => {
+      const out = entry(type, file);
+      await truncate(file, HUGE);
+      expect(() => render(out, suffix)).toThrowError(
+        new TemplateSubstitutionError(
+          `output changed after its node finished (node "a", output "result", path "${file}", expected sha256 ${out.sha256}, found ${HUGE} bytes where it finished with ${out.size})`,
+        ),
+      );
+    },
+  );
+
+  it("a directory output with a file replaced by a huge one is refused by size, unread", async () => {
+    const out = entry("directory", dir);
+    await truncate(file, HUGE);
+    expect(() => render(out)).toThrowError(
+      new RegExp(`found ${HUGE} bytes where it finished with ${out.size}\\)$`),
+    );
   });
 
   it("a directory output with a file added throws", async () => {

@@ -269,6 +269,37 @@ describe("output digests (ADR 0057)", () => {
     expect(new Set(seen).size).toBe(seen.length);
   });
 
+  it("a link to a directory is descended, and each directory listed once", async () => {
+    const logs = path.join(dir, "logs");
+    await mkdir(path.join(logs, "real"), { recursive: true });
+    await writeFile(path.join(logs, "real", "b"), "bb");
+    await mkdir(path.join(dir, "outside"));
+    await writeFile(path.join(dir, "outside", "a"), "a");
+    await symlink("../outside", path.join(logs, "ext"));
+    await symlink("..", path.join(logs, "real", "cycle"));
+    await symlink("real", path.join(logs, "same"));
+    const { index } = await validateDeclaredOutputs(
+      { terminal: false, outputs: { logs: { type: "directory", required: true } } },
+      dir,
+    );
+    expect(index.logs).toMatchObject({
+      size: 3,
+      sha256: sha(
+        [
+          `ext\0link:${sha("../outside")}:-\n`,
+          `ext/a\0${sha("a")}\n`,
+          `real/b\0${sha("bb")}\n`,
+          `real/cycle\0link:${sha("..")}:-\n`,
+          `same\0link:${sha("real")}:-\n`,
+        ].join(""),
+      ),
+    });
+
+    const before = digestOutput("directory", logs);
+    await writeFile(path.join(dir, "outside", "a"), "z");
+    expect(digestOutput("directory", logs)).not.toBe(before);
+  });
+
   it("a mode change alone is not a content change", async () => {
     const file = path.join(dir, "f");
     await writeFile(file, "x");

@@ -86,7 +86,7 @@ substitute the empty string (same convention as missing-optional
 brief / inputs fields).
 
 Before it dispatches a node, the runner checks every output of every earlier
-dispatch against the SHA-256 it recorded when the producing node ended
+dispatch against the size and SHA-256 it recorded when the producing node ended
 ([[0057-Output-Digests-Over-Read-Only-Outputs]]). If one has changed since, or
 is gone, the node about to start fails instead, with `output changed after its
 node finished (node "…", output "…", path "…", expected sha256 …, found …)`.

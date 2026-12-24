@@ -6,11 +6,15 @@
 - [x] 1.3 `src/runner/run.ts`: validate again after the stream drains instead of
       reusing the nudge loop's last scan
 
+- [x] 1.4 `src/runner/outputs.ts`: `scanOutput` walks a directory itself, so a
+      link to a directory is followed on every Node version and a cycle ends
+
 ## 2. Verification
 
 - [x] 2.1 `src/runner/substitute.ts`: verify before a path or `:read`
       substitution
 - [x] 2.2 `src/runner/run.ts`: verify every prior output before each dispatch
+- [x] 2.3 `src/runner/substitute.ts`: compare the size before hashing
 
 ## 3. Storage
 
