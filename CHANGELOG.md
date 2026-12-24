@@ -11,6 +11,15 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
 
 ## [Unreleased]
 
+### Added
+
+- **`github_credential` on `executor: command`** (SCARIFW-3604). A command
+  node's or step's `with:` accepts `github_credential: none` or `write`,
+  carried unread as `secrets` is; any other value is a load error at
+  `with.github_credential`. minifac withholds nothing itself: `none` is for a
+  consumer that builds the node's environment, such as Scarif's worker, which
+  reads it to run the node's commands without the GitHub credential.
+
 ## [0.5.0] — 2026-12-06
 
 ### Added

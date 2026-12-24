@@ -78,6 +78,11 @@ const BAD_CASES: Array<[string, string, string]> = [
     "commands:\n  - { id: a, run: 'true' }\nprompt: hi",
     "with.prompt: unknown key `prompt`",
   ],
+  [
+    "an unknown github_credential value",
+    "commands:\n  - { id: a, run: 'true' }\ngithub_credential: read_only",
+    "with.github_credential: ",
+  ],
 ];
 
 describe("load-time validation of executor: command", () => {
@@ -98,6 +103,18 @@ describe("load-time validation of executor: command", () => {
       const { factory } = await loadFactory(fac, repo);
       expect(factory.nodes.gate?.with).toEqual({
         commands: [{ id: "a", run: "echo {{ run.outputs_dir }}" }],
+      });
+    });
+
+    it("keeps github_credential in the resolved with", async () => {
+      const fac = await writeAt(
+        "fac.yaml",
+        inlineFactory("github_credential: none\ncommands:\n  - { id: a, run: 'true' }"),
+      );
+      const { factory } = await loadFactory(fac, repo);
+      expect(factory.nodes.gate?.with).toEqual({
+        github_credential: "none",
+        commands: [{ id: "a", run: "true" }],
       });
     });
   });
@@ -124,6 +141,22 @@ describe("load-time validation of executor: command", () => {
       expect(err).toBeInstanceOf(FactoryLoadError);
       expect((err as FactoryLoadError).message).toContain(stepPath);
       expect((err as FactoryLoadError).message).toContain("with.commands[1].id");
+    });
+
+    it("a step's github_credential reaches the node that uses it", async () => {
+      await writeAt(
+        "examples/steps/gate-step.yaml",
+        commandStep("github_credential: none\ncommands:\n  - { id: a, run: 'true' }"),
+      );
+      const fac = await writeAt(
+        "fac.yaml",
+        "name: f\nnodes:\n  gate:\n    uses: minifac:gate-step\n    terminal: true\nedges: []\n",
+      );
+      const { factory } = await loadFactory(fac, repo);
+      expect(factory.nodes.gate?.with).toEqual({
+        github_credential: "none",
+        commands: [{ id: "a", run: "true" }],
+      });
     });
 
     it("a valid step inlines; uses-node with.secrets is accepted", async () => {

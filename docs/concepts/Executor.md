@@ -55,6 +55,7 @@ iff every command met its `expect`. Full rules: [[0051-Command-Executor]].
 | `continue_on_red` | Optional, default `false`: stop at the first red command |
 | `result_from` | Optional command id whose stdout (less `REASON:` lines) is a JSON object merged into the result |
 | `result_file` | Optional path under `run.outputs_dir` holding a JSON object merged into the result; not with `result_from` |
+| `github_credential` | Optional, `write` or `none`; carried unread. `none` asks the consumer that builds the node's environment (Scarif's worker) to withhold the GitHub credential; minifac itself withholds nothing |
 
 `result.json` holds the merged keys plus `commands`, one entry per command
 reached: `id`, `exit_code`, `signal`, `duration_ms`, `host_missing`,
