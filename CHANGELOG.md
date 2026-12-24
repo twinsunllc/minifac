@@ -11,6 +11,18 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
 
 ## [Unreleased]
 
+### Added
+
+- **`{{ run.base_sha }}` and `MINIFAC_BASE_SHA`** (SCARIFW-3607). A caller of
+  `runFactory` may pass `runBaseSha`, the commit it recorded as the run's base
+  before any node ran. A full lowercase hex object id (40 or 64 characters) is
+  accepted; anything else counts as absent. The token renders it, and fails the
+  node that binds it when the run has none, rather than rendering a branch name
+  or the empty string. Every command of an `executor: command` node gets it as
+  `MINIFAC_BASE_SHA` (empty when absent) and also gets
+  `GIT_NO_REPLACE_OBJECTS=1`, so git ignores `refs/replace/*`; both override a
+  value inherited from the environment. The `minifac` CLI passes no base.
+
 ## [0.6.0] — 2026-12-24
 
 ### Added
@@ -21,15 +33,6 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
   `with.github_credential`. minifac withholds nothing itself: `none` is for a
   consumer that builds the node's environment, such as Scarif's worker, which
   reads it to run the node's commands without the GitHub credential.
-- **`{{ run.base_sha }}` and `MINIFAC_BASE_SHA`** (SCARIFW-3607). A caller of
-  `runFactory` may pass `runBaseSha`, the commit it recorded as the run's base
-  before any node ran. A full lowercase hex object id (40 or 64 characters) is
-  accepted; anything else counts as absent. The token renders it, and fails the
-  node that binds it when the run has none, rather than rendering a branch name
-  or the empty string. Every command of an `executor: command` node gets it as
-  `MINIFAC_BASE_SHA` (empty when absent) and also gets
-  `GIT_NO_REPLACE_OBJECTS=1`, so git ignores `refs/replace/*`; both override a
-  value inherited from the environment. The `minifac` CLI passes no base.
 - **`github_credential` on `executor: claude`** (SCARIFW-3614). A claude
   node's or step's `with:` accepts `github_credential: none` or `write`,
   carried unread: the argv, the spawn options and the stdin envelope are the
