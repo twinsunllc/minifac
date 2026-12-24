@@ -379,7 +379,7 @@ function scanDirectory(target: string): OutputScan {
   };
 }
 
-function compareCodeUnits(a: string, b: string): number {
+export function compareCodeUnits(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
@@ -395,7 +395,7 @@ function statLinked(link: string): Stats | null {
 const DIGEST_CHUNK = 1024 * 1024;
 
 /** Hex SHA-256 of a regular file, read in chunks: an output may be large. */
-function digestFile(filePath: string): string {
+export function digestFile(filePath: string): string {
   const s = statSync(filePath);
   // Opening a fifo would block, and no other kind has contents to compare.
   if (!s.isFile()) throw new Error(`not a regular file: ${filePath}`);

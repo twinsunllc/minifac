@@ -54,6 +54,15 @@ export {
   type RunOptions,
 } from "./runner/run.js";
 export {
+  describeCodeTreeChange,
+  snapshotCodeTree,
+  verifyCodeTrees,
+  type CodeTree,
+  type CodeTreeChange,
+  type CodeTreeEntry,
+  type CodeTreeSnapshot,
+} from "./runner/code-trees.js";
+export {
   HUMAN_ANSWER_HEADING,
   SPLIT_CHILD_HEADING,
   SPLIT_INTEGRATION_HEADING,

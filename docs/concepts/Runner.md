@@ -64,6 +64,26 @@ pushed into per-node prompts. If a future node type needs raw
 events, it queries [[Runs-DB]] directly. See
 [[0014-Structured-Prior-Results]].
 
+## Code trees
+
+A `command` node often runs a script from the factory's own checkout, and an
+earlier node running as the same user can rewrite it. A caller of `runFactory`
+names such directories in `codeTrees`; the pinned library's tree is added for
+it. The runner records them before the first dispatch, a resumed run's included,
+and compares them before every `command` dispatch. A difference fails that node
+before it starts, with one `stderr` event:
+
+```
+code_tree_changed: factory skills/x/scripts/gate.sh: recorded file of 20 bytes, sha256 …, found file of 20 bytes, sha256 … (path "/…/skills/x/scripts/gate.sh")
+```
+
+A symlink is compared as a symlink, so one that is retargeted, or that replaces a
+file, is a difference whatever it points at. `.git` and `__pycache__` directories
+are skipped; the `command` [[Executor]] keeps Python from reading the second.
+`minifac run` and `minifac serve` pass no `codeTrees`: their project is the
+repository the run is changing. What the check does not cover is listed in
+[[0058-Code-Tree-Digests-Before-Command-Nodes]].
+
 ## Cross-node session resume
 
 The runner captures the session id each dispatch announces (the

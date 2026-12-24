@@ -82,6 +82,11 @@ export interface LoadedFactory {
    */
   library?: LibraryPin;
   /**
+   * Absolute path of the pinned library's materialized tree, when there is
+   * one. `runFactory` checks it before every `command` dispatch (ADR 0058).
+   */
+  libraryRoot?: string;
+  /**
    * Load warnings (ADR 0053). {@link loadFactory} always sets it, to `[]`
    * when the factory is clean; it is optional so a `LoadedFactory` built by
    * hand (tests, embedders) still type-checks.
@@ -143,8 +148,9 @@ export async function loadFactory(
     warnings,
   };
   if (layout.library !== undefined) {
-    const { repo, ref, sha } = layout.library;
+    const { repo, ref, sha, root } = layout.library;
     loaded.library = { repo, ref, sha };
+    loaded.libraryRoot = root;
   }
   return loaded;
 }

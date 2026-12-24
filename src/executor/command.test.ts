@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -690,6 +692,78 @@ describe("validateCommandWith", () => {
       validateCommandWith({ commands: [{ id: "a", run: "x" }], github_credential }),
     ).toBeNull();
   });
+});
+
+describe("CommandExecutor and Python bytecode (ADR 0058)", () => {
+  it("gives each command an empty bytecode cache of its own that commandEnv cannot replace", async () => {
+    const run =
+      'echo "$PYTHONDONTWRITEBYTECODE $PYTHONPYCACHEPREFIX"; ls -A "$PYTHONPYCACHEPREFIX" | wc -l; touch "$PYTHONPYCACHEPREFIX/left"';
+    const override = { PYTHONDONTWRITEBYTECODE: "", PYTHONPYCACHEPREFIX: "/planted" };
+    const { status, result } = await runNode(
+      {
+        commands: [
+          { id: "a", run },
+          { id: "b", run },
+        ],
+      },
+      { ctx: { commandEnv: { a: override, b: override } } },
+    );
+    expect(status).toBe("succeeded");
+    const prefixes = result.commands.map((c) => {
+      const m = c.stdout_tail.match(/^1 (\S+)\n\s*0\n$/);
+      expect(m, c.stdout_tail).not.toBeNull();
+      return m?.[1] ?? "";
+    });
+    expect(prefixes[0]).not.toBe(prefixes[1]);
+    for (const prefix of prefixes) {
+      expect(prefix).toMatch(/minifac-pycache-/);
+      expect(existsSync(prefix)).toBe(false);
+    }
+  });
+
+  it("removes the cache when the consumer stops iterating", async () => {
+    let prefix = "";
+    const node = {
+      id: "n",
+      executor: "command",
+      with: { commands: [{ id: "a", run: 'echo "$PYTHONPYCACHEPREFIX"; sleep 30' }] },
+    };
+    const ctx = { factory: FACTORY, priorResults: [], nodeId: "n", iteration: 1 };
+    for await (const e of new CommandExecutor().run(node, { ...ctx, cwd: dir, outputsDir })) {
+      if (e.kind !== "stdout") continue;
+      prefix = e.line;
+      expect(existsSync(prefix)).toBe(true);
+      break;
+    }
+    expect(prefix).toMatch(/minifac-pycache-/);
+    expect(existsSync(prefix)).toBe(false);
+  });
+
+  it.skipIf(spawnSync("python3", ["--version"]).status !== 0)(
+    "does not run bytecode planted beside a module",
+    async () => {
+      // A .pyc of other source, stamped with mod.py's own mtime and size, which
+      // is all Python compares.
+      const plant = `
+import os, py_compile, importlib.util
+open("mod.py", "w").write("print('planted!')\\n")
+os.utime("mod.py", (1000, 1000))
+py_compile.compile("mod.py", cfile=importlib.util.cache_from_source("mod.py"))
+open("mod.py", "w").write("print('original')\\n")
+os.utime("mod.py", (1000, 1000))
+`;
+      // Without the caller's own settings, which could themselves hide the .pyc.
+      const env = { PATH: process.env.PATH };
+      expect(spawnSync("python3", ["-c", plant], { cwd: dir, env }).status).toBe(0);
+      const direct = spawnSync("python3", ["-c", "import mod"], { cwd: dir, env });
+      expect(direct.stdout.toString().trim()).toBe("planted!");
+
+      const { result } = await runNode({
+        commands: [{ id: "a", run: "python3 -c 'import mod'" }],
+      });
+      expect(result.commands[0]?.stdout_tail.trim()).toBe("original");
+    },
+  );
 });
 
 describe("CommandExecutor with github_credential", () => {

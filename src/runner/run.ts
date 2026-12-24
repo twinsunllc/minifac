@@ -31,6 +31,13 @@ import {
 } from "../factory/value-edges.js";
 import type { RunStore, StoredEventKind } from "../storage/run-store.js";
 import { minifacHome } from "../worktree/config.js";
+import {
+  type CodeTree,
+  type CodeTreeSnapshot,
+  describeCodeTreeChange,
+  snapshotCodeTree,
+  verifyCodeTrees,
+} from "./code-trees.js";
 import { markBriefDone } from "./mark-done.js";
 import { writeMcpConfig } from "./mcp-config.js";
 import { type RunnerMcpServer, startRunnerMcpServer } from "./mcp-server.js";
@@ -131,6 +138,14 @@ export interface RunOptions {
   /** How long `onNodeBoundary` may take before it counts as continue.
    * Defaults to `DEFAULT_NODE_BOUNDARY_TIMEOUT_MS`. */
   nodeBoundaryTimeoutMs?: number;
+  /** Directories whose files a `command` node may execute and no node may
+   * change: a factory's own checkout, the skills exposed from it. Recorded
+   * before the first dispatch, a resumed run's included, with the pinned
+   * library's tree, and compared before every `command` dispatch; a difference
+   * fails that node before it starts. The project root is not added for the
+   * caller: from the CLI it is the repository the run is changing. See
+   * `docs/decisions/0058-Code-Tree-Digests-Before-Command-Nodes.md`. */
+  codeTrees?: readonly CodeTree[];
 }
 
 /** The dispatch an `onNodeBoundary` hook is asked about. */
@@ -171,6 +186,22 @@ interface QueueVia {
   key: string;
   traversals: number;
   maxTraversals?: number;
+}
+
+class CodeTreeChangedError extends Error {}
+
+/** The caller's trees and the pinned library's, each directory once, under the
+ * first label that names it. */
+function snapshotCodeTrees(
+  loaded: LoadedFactory,
+  callerTrees: readonly CodeTree[],
+): CodeTreeSnapshot[] {
+  const trees = [...callerTrees];
+  if (loaded.libraryRoot !== undefined) trees.push({ label: "library", root: loaded.libraryRoot });
+  const seen = new Set<string>();
+  return trees
+    .filter(({ root }) => !seen.has(root) && seen.add(root))
+    .map((tree) => snapshotCodeTree(tree));
 }
 
 export async function runFactory(loaded: LoadedFactory, options: RunOptions): Promise<RunResult> {
@@ -476,6 +507,9 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
 
     let result: RunResult | null = resumeFatal;
 
+    // ADR 0058: before any node of this process has run.
+    const codeTrees = result === null ? snapshotCodeTrees(loaded, options.codeTrees ?? []) : [];
+
     const resolveCwd = (
       nodeCwd: string | undefined,
       nodeInputs: Record<string, unknown> | undefined,
@@ -677,6 +711,10 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
         // the ones a token names, because a prompt can send its agent to a
         // path in the prior-results preamble.
         verifyPriorOutputs(priorResults);
+        if (executorType === "command") {
+          const change = verifyCodeTrees(codeTrees);
+          if (change !== null) throw new CodeTreeChangedError(describeCodeTreeChange(change));
+        }
         if ((nodeSubs.brief || nodeSubs.run || nodeSubs.inputs) && node.with) {
           const nextWith: Record<string, unknown> = { ...node.with };
           let changed = false;
@@ -702,13 +740,17 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
           }
         }
       } catch (err) {
-        if (err instanceof TemplateSubstitutionError) {
+        if (err instanceof TemplateSubstitutionError || err instanceof CodeTreeChangedError) {
           // Surface the error and fail the run cleanly.
+          const line =
+            err instanceof CodeTreeChangedError
+              ? err.message
+              : `template substitution error: ${err.message}`;
           const entry: EmittedEvent = {
             nodeId,
             iteration,
             emittedAt: Date.now() - runStart,
-            event: { kind: "stderr", line: `template substitution error: ${err.message}` },
+            event: { kind: "stderr", line },
           };
           onEvent?.(entry);
           await appendStoreEvent(nodeId, iteration, "stderr", entry.event, entry.emittedAt);

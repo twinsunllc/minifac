@@ -26,6 +26,23 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
   must declare a new output instead. A `RunStore` that rewrites an output while
   recording the node's end must update the entry's `sha256` and `size`. Outputs
   recorded without a digest (runs from before v7) are not checked.
+- **A command node can be held to the code its run started with**
+  (SCARIFW-3612, ADR 0058). `runFactory` takes `codeTrees`, directories whose
+  files a `command` node may execute: a factory's own checkout, the skills
+  exposed from it. The runner records every file, directory and symlink in them
+  before the run's first node, and compares them before each `command` dispatch.
+  An edited, added, removed or replaced entry, a changed executable bit or a
+  retargeted symlink fails that node before it starts, with
+  `code_tree_changed: <tree> <path>: recorded …, found …`. A pinned library's
+  materialized tree is checked without being asked for. `.git` and `__pycache__`
+  directories are not compared. The CLI passes no `codeTrees`, because there the
+  project is the repository the run is changing. `LoadedFactory` gains
+  `libraryRoot`.
+- **A `command` node's Python ignores `__pycache__`** (SCARIFW-3612, ADR 0058).
+  Every command gets `PYTHONDONTWRITEBYTECODE=1` and a `PYTHONPYCACHEPREFIX`
+  naming an empty directory of its own, removed when the command ends, so
+  bytecode another node left beside a module is not what runs. Both replace a
+  value inherited from the environment.
 
 ## [0.7.0] — 2026-12-24
 

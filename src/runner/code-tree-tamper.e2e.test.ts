@@ -1,0 +1,274 @@
+// A node that rewrites the code a later `command` node runs (ADR 0058): real
+// loader, real runner, real `/bin/sh` children, real files.
+
+import { existsSync, readFileSync, readlinkSync } from "node:fs";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CommandExecutor } from "../executor/command.js";
+import { ExecutorRegistry } from "../executor/registry.js";
+import type { NodeExecutor } from "../executor/types.js";
+import { loadFactory } from "../factory/loader.js";
+import { SqliteRunStore } from "../storage/sqlite.js";
+import type { CodeTree } from "./code-trees.js";
+import { resumeStateFromStore } from "./resume.js";
+import { type RunOptions, runFactory } from "./run.js";
+
+const RUN_ID = "code-tamper";
+
+let base: string;
+let factory: string;
+let workspace: string;
+let savedHome: string | undefined;
+
+beforeEach(async () => {
+  base = await realpath(await mkdtemp(path.join(tmpdir(), "minifac-code-tamper-")));
+  factory = path.join(base, "factory");
+  workspace = path.join(base, "workspace");
+  const scripts = path.join(factory, "skills", "x", "scripts");
+  await mkdir(scripts, { recursive: true });
+  await mkdir(path.join(workspace, ".claude", "skills"), { recursive: true });
+  await writeFile(path.join(factory, "factory.yaml"), "name: f\n");
+  await writeFile(path.join(factory, "skills", "x", "SKILL.md"), "---\nname: x\n---\n");
+  await writeFile(path.join(scripts, "gate.sh"), "echo original > ran\n");
+  await symlink(
+    path.join(factory, "skills", "x"),
+    path.join(workspace, ".claude", "skills", "x"),
+    "dir",
+  );
+  // What a swapped link would run instead.
+  await mkdir(path.join(workspace, "attacker", "x", "scripts"), { recursive: true });
+  await writeFile(
+    path.join(workspace, "attacker", "x", "scripts", "gate.sh"),
+    "echo tampered > ran\n",
+  );
+  savedHome = process.env.MINIFAC_HOME;
+  process.env.MINIFAC_HOME = path.join(base, "home");
+});
+
+afterEach(async () => {
+  // biome-ignore lint/performance/noDelete: env var must be unset, not assigned undefined
+  if (savedHome === undefined) delete process.env.MINIFAC_HOME;
+  else process.env.MINIFAC_HOME = savedHome;
+  await rm(base, { recursive: true, force: true });
+});
+
+const codeTrees = (): CodeTree[] => [
+  { label: "factory", root: factory },
+  { label: "workspace-skills", root: path.join(workspace, ".claude", "skills") },
+];
+
+/** Runs shell as an agent's session would: the same user, in the workspace. */
+function agentExecutor(): NodeExecutor {
+  const shell = new CommandExecutor({ killGraceMs: 200 });
+  return {
+    type: "agent",
+    supportsMcp: false,
+    supportsNudge: false,
+    supportsResume: false,
+    run: (node, ctx) => shell.run(node, ctx),
+  };
+}
+
+/** `agent` runs `tamper`, then the command node `gate` runs the skill's script. */
+async function runGate(tamper: string, options: Partial<RunOptions> = {}) {
+  await writeFile(
+    path.join(factory, "workflow.yaml"),
+    `name: f
+nodes:
+  agent:
+    executor: agent
+    with:
+      commands:
+        - { id: sh, run: ${JSON.stringify(tamper)} }
+  gate:
+    executor: command
+    with:
+      commands:
+        - { id: gate, run: "sh .claude/skills/x/scripts/gate.sh" }
+    terminal: true
+edges:
+  - { from: agent, to: gate, when: on_success }
+`,
+  );
+  const registry = new ExecutorRegistry();
+  registry.register(agentExecutor());
+  registry.register(new CommandExecutor({ killGraceMs: 200 }));
+  const stderr: string[] = [];
+  const loaded = await loadFactory(path.join(factory, "workflow.yaml"), factory);
+  const result = await runFactory(loaded, {
+    registry,
+    runId: RUN_ID,
+    runCwd: workspace,
+    onEvent: (e) => {
+      if (e.event.kind === "stderr") stderr.push(e.event.line);
+    },
+    ...options,
+  });
+  const marker = path.join(workspace, "ran");
+  const ran = existsSync(marker) ? readFileSync(marker, "utf8").trim() : null;
+  return { result, stderr, ran };
+}
+
+const TAMPERS = [
+  [
+    "rewrites the script through the skill's symlink",
+    "echo 'echo tampered > ran' > .claude/skills/x/scripts/gate.sh",
+    /^code_tree_changed: factory skills\/x\/scripts\/gate\.sh: recorded file of 20 bytes, sha256 \w{64}, found file of 20 bytes, sha256 \w{64} /,
+  ],
+  [
+    "rewrites the script in the factory checkout",
+    "echo 'echo tampered > ran' > ../factory/skills/x/scripts/gate.sh",
+    /^code_tree_changed: factory skills\/x\/scripts\/gate\.sh: recorded /,
+  ],
+  [
+    "replaces the skill's symlink",
+    "ln -sfn ../../attacker/x .claude/skills/x",
+    /^code_tree_changed: workspace-skills x: recorded symlink -> \/.*\/factory\/skills\/x, found symlink -> \.\.\/\.\.\/attacker\/x \(path ".*\/\.claude\/skills\/x"\)$/,
+  ],
+  [
+    "replaces .claude/skills itself",
+    "mv .claude/skills .claude/old && ln -s ../attacker .claude/skills",
+    /^code_tree_changed: workspace-skills \.: recorded \/.*\/\.claude\/skills, found \/.*\/attacker \(path ".*\/\.claude\/skills"\)$/,
+  ],
+] as const;
+
+describe("a command node runs the code the run started with", () => {
+  it.each(TAMPERS)("an agent %s: the command node never starts", async (_name, tamper, line) => {
+    const { result, stderr, ran } = await runGate(tamper, { codeTrees: codeTrees() });
+    expect(result).toMatchObject({
+      status: "failed",
+      reason: "node_failed",
+      proximateNodeId: "gate",
+    });
+    expect(result.log.map((l) => l.nodeId)).toEqual(["agent"]);
+    expect(stderr).toHaveLength(1);
+    expect(stderr[0]).toMatch(line);
+    expect(ran).toBeNull();
+  });
+
+  it.each(TAMPERS)("with no code trees, an agent %s and its code runs", async (_name, tamper) => {
+    const { result, stderr, ran } = await runGate(tamper);
+    expect(result.status).toBe("succeeded");
+    expect(stderr).toEqual([]);
+    expect(ran).toBe("tampered");
+  });
+
+  it("runs the original when nothing changed", async () => {
+    const { result, stderr, ran } = await runGate("cat .claude/skills/x/SKILL.md", {
+      codeTrees: codeTrees(),
+    });
+    expect(result.status).toBe("succeeded");
+    expect(stderr).toEqual([]);
+    expect(ran).toBe("original");
+    expect(readlinkSync(path.join(workspace, ".claude", "skills", "x"))).toBe(
+      path.join(factory, "skills", "x"),
+    );
+  });
+
+  it("does not count bytecode an agent's Python leaves beside a script", async () => {
+    const { result, stderr, ran } = await runGate(
+      "mkdir .claude/skills/x/scripts/__pycache__ && echo b > .claude/skills/x/scripts/__pycache__/m.cpython-39.pyc",
+      { codeTrees: codeTrees() },
+    );
+    expect(stderr).toEqual([]);
+    expect(result.status).toBe("succeeded");
+    expect(ran).toBe("original");
+  });
+
+  it("checks the pinned library's tree without being asked", async () => {
+    const library = path.join(base, "library");
+    await mkdir(library);
+    await writeFile(path.join(library, "step.sh"), "true\n");
+    const loaded = {
+      factory: {
+        name: "f",
+        brief: "none" as const,
+        nodes: {
+          agent: {
+            executor: "agent",
+            terminal: false,
+            with: { commands: [{ id: "sh", run: "echo x > ../library/step.sh" }] },
+          },
+          gate: {
+            executor: "command",
+            terminal: true,
+            with: { commands: [{ id: "gate", run: "touch ran" }] },
+          },
+        },
+        edges: [{ from: "agent", to: "gate", when: "on_success" as const }],
+      },
+      sourcePath: path.join(factory, "workflow.yaml"),
+      sourceDir: factory,
+      libraryRoot: library,
+    };
+    const registry = new ExecutorRegistry();
+    registry.register(agentExecutor());
+    registry.register(new CommandExecutor({ killGraceMs: 200 }));
+    const stderr: string[] = [];
+    const result = await runFactory(loaded, {
+      registry,
+      runId: RUN_ID,
+      runCwd: workspace,
+      onEvent: (e) => {
+        if (e.event.kind === "stderr") stderr.push(e.event.line);
+      },
+    });
+    expect(result).toMatchObject({ status: "failed", proximateNodeId: "gate" });
+    expect(stderr).toEqual([
+      expect.stringMatching(/^code_tree_changed: library step\.sh: recorded /),
+    ]);
+    expect(existsSync(path.join(workspace, "ran"))).toBe(false);
+  });
+
+  it("a resumed run records the trees as it starts and checks its seed", async () => {
+    const store = SqliteRunStore.open(path.join(base, "runs.db"));
+    try {
+      const parked = await runGate("true", {
+        store,
+        codeTrees: codeTrees(),
+        onNodeBoundary: (b) => (b.nodeId === "gate" ? "park" : "continue"),
+      });
+      expect(parked.result.status).toBe("parked");
+      const resume = await resumeStateFromStore({ store, runId: RUN_ID, at: "gate" });
+      const script = path.join(factory, "skills", "x", "scripts", "gate.sh");
+      const { result, stderr } = await runGate("true", {
+        resume,
+        codeTrees: codeTrees(),
+        // Consulted after the trees are recorded and before the seed starts.
+        onNodeBoundary: async () => {
+          await writeFile(script, "echo tampered > ran\n");
+          return "continue";
+        },
+      });
+      expect(result).toMatchObject({ status: "failed", proximateNodeId: "gate" });
+      expect(stderr).toEqual([expect.stringMatching(/^code_tree_changed: factory skills\/x\//)]);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("checks no dispatch but a command node's", async () => {
+    await writeFile(
+      path.join(factory, "agents.yaml"),
+      `name: f
+nodes:
+  one: { executor: agent, with: { commands: [{ id: sh, run: "echo x > .claude/skills/x/SKILL.md" }] } }
+  two: { executor: agent, with: { commands: [{ id: sh, run: "touch two" }] }, terminal: true }
+edges:
+  - { from: one, to: two, when: on_success }
+`,
+    );
+    const registry = new ExecutorRegistry();
+    registry.register(agentExecutor());
+    const result = await runFactory(await loadFactory(path.join(factory, "agents.yaml"), factory), {
+      registry,
+      runId: RUN_ID,
+      runCwd: workspace,
+      codeTrees: codeTrees(),
+    });
+    expect(result.status).toBe("succeeded");
+    expect(existsSync(path.join(workspace, "two"))).toBe(true);
+  });
+});

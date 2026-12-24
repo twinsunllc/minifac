@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -327,6 +327,9 @@ describe("loadFactory with a library", () => {
     expect(Object.keys(loaded.factory.nodes)).toEqual(["plan", "review"]);
     expect(loaded.factory.nodes.review?.with?.prompt).toBe("library review K-1");
     expect(loaded.library).toEqual({ repo: lib.remote, ref: "v0.1.0", sha: lib.v1 });
+    expect(await readFile(path.join(loaded.libraryRoot ?? "", "steps/review.yaml"), "utf8")).toBe(
+      REVIEW_STEP,
+    );
   });
 
   it("resolves `uses: library:<step>` from the pin", async () => {
