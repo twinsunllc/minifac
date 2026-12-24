@@ -854,7 +854,6 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
       let nudgesUsed = 0;
       let remainingBudget = node.output_nudge_budget ?? 1;
       let inputClosed = false;
-      let lastValidation: ValidateOutputsResult | null = null;
       const stdinWriteErrorBox: { value: string | null } = { value: null };
       const nudgeEligible =
         executor.supportsNudge === true && typeof executor.writeUserMessage === "function";
@@ -951,7 +950,6 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
           mcpAvailable: mcpInScope,
           mcpReported: perDispatchTransports,
         });
-        lastValidation = validation;
         if (validation.missing.length === 0) {
           ensureInputClosed();
           return;
@@ -1132,10 +1130,10 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
       // an `outputs:` block, whatever its terminal status (ADR 0041).
       //  - `succeeded`: required outputs are enforced — a missing one
       //    routes through the nudge loop and then overrides the status to
-      //    `failed` / `missing_required_output`. For nudge-capable
-      //    executors the nudge loop may already have populated
-      //    `lastValidation` during the stream drain — reuse it so we don't
-      //    double-scan the directory.
+      //    `failed` / `missing_required_output`. The nudge loop's own
+      //    scan is not reused: the node could still write after it, and the
+      //    digests recorded here must be of what the node finished with
+      //    (ADR 0057).
       //  - `failed`: nothing is enforced and the reason is preserved; the
       //    scan only indexes what is present-and-satisfied so a verdict
       //    that routes by failing (revise, CI failed) keeps its structured
@@ -1192,13 +1190,10 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
           }
         }
       } else if (finalStatus === "succeeded" && node.outputs) {
-        const validation =
-          lastValidation !== null
-            ? lastValidation
-            : await validateDeclaredOutputs(node, outputsDir, {
-                mcpAvailable: mcpInScope,
-                mcpReported: perDispatchTransports,
-              });
+        const validation = await validateDeclaredOutputs(node, outputsDir, {
+          mcpAvailable: mcpInScope,
+          mcpReported: perDispatchTransports,
+        });
         validatedIndex = validation.index;
         // What landed is addressable downstream whether or not the
         // override below fires.

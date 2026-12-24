@@ -262,6 +262,7 @@ export async function resumeStateFromStore(input: ResumeStateFromStoreInput): Pr
       path: row.path,
       size: row.size,
       mtime: row.mtime,
+      ...(row.sha256 !== undefined ? { sha256: row.sha256 } : {}),
     };
     outputsByDispatch.set(key, index);
   }

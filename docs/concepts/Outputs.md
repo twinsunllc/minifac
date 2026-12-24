@@ -85,6 +85,16 @@ Missing prior results, missing keys, or `null`-outputs entries
 substitute the empty string (same convention as missing-optional
 brief / inputs fields).
 
+Both output tokens are checked against the SHA-256 the runner recorded when
+the producing node ended ([[0057-Output-Digests-Over-Read-Only-Outputs]]).
+If the output has changed since, or is gone, the node that binds the token
+fails before it is dispatched, with `output changed after its node finished
+(node "…", output "…", path "…", expected sha256 …, found …)`. So a node must
+not edit an earlier node's output in place: it declares its own. The check is
+made when the token is substituted; a consumer that opens a path later is not
+covered, nor is a path taken from the prior-results preamble instead of a
+token.
+
 A node's outputs are addressable **whether it succeeded or failed**
 ([[0041-Failed-Node-Outputs]]). A verdict that routes by failing —
 evaluate's `revise`, verify's red CI — keeps its `result.json`
@@ -314,4 +324,5 @@ the index lifecycle), [[Worktree]] (where outputs do **not** live —
 they're separate, run-scoped, persistent across worktree pruning),
 [[0027-Node-Outputs]] (the validation contract), and
 [[0028-Node-Outputs-Nudge]] (the nudge-loop softening), and
-[[0054-Step-Output-Schema]] (step-declared outputs and `schema:`).
+[[0054-Step-Output-Schema]] (step-declared outputs and `schema:`), and
+[[0057-Output-Digests-Over-Read-Only-Outputs]] (the tamper check).

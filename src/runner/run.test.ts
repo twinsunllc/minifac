@@ -117,6 +117,7 @@ class FakeStore implements RunStore {
           path: entry.path,
           size: entry.size,
           mtime: entry.mtime,
+          ...(entry.sha256 !== undefined ? { sha256: entry.sha256 } : {}),
         });
       }
     }
@@ -2036,10 +2037,14 @@ class NudgeableExecutor implements NodeExecutor {
       // Wait for next input or close.
       if (i + 1 < turns.length) {
         await this.waitForInput();
-        if (this.pendingClose) break;
+        if (this.pendingClose) {
+          await turn.after?.(ctx);
+          break;
+        }
       } else {
         // No more turns; wait for closeInput.
         await this.waitForInput();
+        await turn.after?.(ctx);
       }
     }
     // Synthesize a final status: use the LAST emitted result's sentinel.
@@ -2107,6 +2112,42 @@ describe("runFactory — post-execution nudge loop", () => {
       ...over,
     } as Factory["nodes"][string];
   }
+
+  it("digests what the node finished with, not what the last turn validated (ADR 0057)", async () => {
+    const { writeFileSync } = await import("node:fs");
+    const factory: Factory = {
+      name: "f",
+      nodes: {
+        a: makeNode({
+          terminal: false,
+          outputs: { findings: { type: "value", required: true } },
+        }),
+        b: makeNode({ with: { prompt: "{{ priorResults.a.outputs.findings:read }}" } }),
+      },
+      edges: [{ from: "a", to: "b", when: "on_success" }],
+    };
+    const exec = new NudgeableExecutor({
+      a: [
+        {
+          before: (ctx) => writeFileSync(path.join(ctx.outputsDir, "findings.json"), "1"),
+          result: "MINIFAC_STATUS: succeeded",
+          after: (ctx) => writeFileSync(path.join(ctx.outputsDir, "findings.json"), "2"),
+        },
+      ],
+      b: [{ result: "MINIFAC_STATUS: succeeded" }],
+    });
+    const reg = new ExecutorRegistry();
+    reg.register(exec);
+    const stderr: string[] = [];
+    const result = await runFactory(wrap(factory), {
+      registry: reg,
+      onEvent: (e) => {
+        if (e.event.kind === "stderr") stderr.push(e.event.line);
+      },
+    });
+    expect(stderr).toEqual([]);
+    expect(result.status).toBe("succeeded");
+  });
 
   it("default budget recovers a forgotten output (nudges_used: 1)", async () => {
     const { writeFileSync } = await import("node:fs");

@@ -253,6 +253,11 @@ export interface NodeOutputEntry {
   path: string;
   size: number;
   mtime: number;
+  /** Hex SHA-256 of the output as it was when its node finished (ADR 0057);
+   * `digestOutput` in `src/runner/outputs.ts` defines it per type. A later
+   * substitution of the output verifies it. Absent on an entry from a store
+   * row or an adapter that recorded none, which is then not verified. */
+  sha256?: string;
 }
 
 export type NodeOutputIndex = Record<string, NodeOutputEntry>;

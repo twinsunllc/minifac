@@ -24,6 +24,16 @@ async function tmp(prefix: string): Promise<string> {
   return await mkdtemp(path.join(tmpdir(), prefix));
 }
 
+/** `node_outputs` as migration 0003 creates it, for hand-built old databases. */
+const NODE_OUTPUTS_V3 = `
+  CREATE TABLE node_outputs (
+    run_id TEXT NOT NULL, node_id TEXT NOT NULL, iteration INTEGER NOT NULL,
+    output_key TEXT NOT NULL, output_type TEXT NOT NULL, path TEXT NOT NULL,
+    size INTEGER NOT NULL, mtime INTEGER NOT NULL,
+    PRIMARY KEY (run_id, node_id, iteration, output_key)
+  );
+`;
+
 describe("SqliteRunStore", () => {
   let dir: string;
   let store: SqliteRunStore | undefined;
@@ -39,7 +49,7 @@ describe("SqliteRunStore", () => {
     }
   });
 
-  it("creates the DB file lazily and applies migrations through v6", async () => {
+  it("creates the DB file lazily and applies migrations through v7", async () => {
     const dbPath = path.join(dir, "nested", "runs.db");
     store = SqliteRunStore.open(dbPath);
     // Verify by opening a parallel read-only handle.
@@ -52,7 +62,7 @@ describe("SqliteRunStore", () => {
       const ver = inspector
         .prepare("SELECT COALESCE(MAX(version), 0) AS v FROM schema_version")
         .get() as { v: number };
-      expect(ver.v).toBe(6);
+      expect(ver.v).toBe(7);
       const tables = inspector
         .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
         .all() as Array<{ name: string }>;
@@ -142,7 +152,7 @@ describe("SqliteRunStore", () => {
       const ver = inspector
         .prepare("SELECT COALESCE(MAX(version), 0) AS v FROM schema_version")
         .get() as { v: number };
-      expect(ver.v).toBe(6);
+      expect(ver.v).toBe(7);
       const cols = inspector.prepare("PRAGMA table_info(runs)").all() as Array<{ name: string }>;
       expect(cols.map((c) => c.name)).toContain("branch_name");
     } finally {
@@ -211,6 +221,7 @@ describe("SqliteRunStore", () => {
         PRIMARY KEY (run_id, node_id, iteration)
       );
     `);
+    seed.exec(NODE_OUTPUTS_V3);
     seed
       .prepare(
         "INSERT INTO runs (id, factory_path, factory_name, status, started_at) VALUES (?,?,?,?,?)",
@@ -230,7 +241,7 @@ describe("SqliteRunStore", () => {
       const ver = inspector
         .prepare("SELECT COALESCE(MAX(version), 0) AS v FROM schema_version")
         .get() as { v: number };
-      expect(ver.v).toBe(6);
+      expect(ver.v).toBe(7);
       const cols = inspector.prepare("PRAGMA table_info(node_executions)").all() as Array<{
         name: string;
       }>;
@@ -319,6 +330,7 @@ describe("SqliteRunStore", () => {
         PRIMARY KEY (run_id, node_id, iteration)
       );
     `);
+    seed.exec(NODE_OUTPUTS_V3);
     for (const v of [1, 2, 3, 4, 5]) {
       seed.prepare("INSERT INTO schema_version (version) VALUES (?)").run(v);
     }
@@ -353,7 +365,7 @@ describe("SqliteRunStore", () => {
       const ver = inspector
         .prepare("SELECT COALESCE(MAX(version), 0) AS v FROM schema_version")
         .get() as { v: number };
-      expect(ver.v).toBe(6);
+      expect(ver.v).toBe(7);
     } finally {
       inspector.close();
     }
@@ -411,6 +423,7 @@ describe("SqliteRunStore", () => {
         PRIMARY KEY (run_id, node_id, iteration)
       );
     `);
+    seed.exec(NODE_OUTPUTS_V3);
     seed
       .prepare(
         "INSERT INTO runs (id, factory_path, factory_name, status, started_at) VALUES (?,?,?,?,?)",
@@ -427,11 +440,37 @@ describe("SqliteRunStore", () => {
       const ver = inspector
         .prepare("SELECT COALESCE(MAX(version), 0) AS v FROM schema_version")
         .get() as { v: number };
-      expect(ver.v).toBe(6);
+      expect(ver.v).toBe(7);
       const cols = inspector.prepare("PRAGMA table_info(runs)").all() as Array<{ name: string }>;
       expect(cols.map((c) => c.name)).toEqual(
         expect.arrayContaining(["library_repo", "library_ref", "library_sha"]),
       );
+    } finally {
+      inspector.close();
+    }
+  });
+
+  it("applies 0007 to a v6 database; its output rows read back without a sha256", async () => {
+    const dbPath = path.join(dir, "v6.db");
+    const seed = new DatabaseSync(dbPath);
+    seed.exec("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)");
+    seed.prepare("INSERT INTO schema_version (version) VALUES (?)").run(6);
+    seed.exec(NODE_OUTPUTS_V3);
+    seed
+      .prepare("INSERT INTO node_outputs VALUES (?,?,?,?,?,?,?,?)")
+      .run("legacy-run", "plan", 1, "result", "value", "/a/result.json", 9, 1);
+    seed.close();
+
+    store = SqliteRunStore.open(dbPath);
+    const [row] = await store.getNodeOutputs("legacy-run");
+    expect(row?.path).toBe("/a/result.json");
+    expect(row).not.toHaveProperty("sha256");
+    const inspector = new DatabaseSync(dbPath);
+    try {
+      const ver = inspector
+        .prepare("SELECT COALESCE(MAX(version), 0) AS v FROM schema_version")
+        .get() as { v: number };
+      expect(ver.v).toBe(7);
     } finally {
       inspector.close();
     }
@@ -729,6 +768,17 @@ describe("SqliteRunStore — node_outputs", () => {
     expect(rows[0]?.path).toBe("/a/f.json");
     expect(rows[0]?.size).toBe(412);
     expect(rows[0]?.mtime).toBe(1700000000000);
+  });
+
+  it("round-trips an output's sha256, and omits it for an entry recorded without one", async () => {
+    store = SqliteRunStore.open(path.join(dir, "sha.db"));
+    await store.recordNodeOutputs("abc", "propose", 1, {
+      findings: { type: "value", path: "/f.json", size: 1, mtime: 1, sha256: "a".repeat(64) },
+      notes: { type: "value", path: "/n.json", size: 1, mtime: 1 },
+    });
+    const [findings, notes] = await store.getNodeOutputs("abc");
+    expect(findings?.sha256).toBe("a".repeat(64));
+    expect(notes).not.toHaveProperty("sha256");
   });
 
   it("getNodeOutputs filters by nodeId and iteration", async () => {

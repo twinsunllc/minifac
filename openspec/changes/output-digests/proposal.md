@@ -1,0 +1,33 @@
+## Why
+
+Every node of a run writes under the same `$MINIFAC_HOME/outputs/<run-id>/`
+tree as the same user, so a later node can overwrite a finished node's outputs.
+minifac indexed each output's path, size and mtime and never compared them, so
+a node after that read the replacement as if the first node had written it
+(SCARIFW-3610).
+
+## What Changes
+
+- **ADDED** `graph-runner` "Output digests": each indexed output carries the
+  SHA-256 of what its node finished with.
+- **ADDED** `graph-runner` "Substitution refuses a changed output": a
+  `priorResults.<id>.outputs.<key>` token, with or without `:read`, fails the
+  consuming node when the output no longer matches its digest.
+- **ADDED** `run-storage` "Schema v7 adds `sha256` to `node_outputs`", so the
+  check survives a park and resume.
+
+Why a digest and not a read-only directory: ADR 0057.
+
+## Impact
+
+- `src/factory/schema.ts`, `src/runner/outputs.ts`, `src/runner/substitute.ts`,
+  `src/runner/run.ts`, `src/runner/resume.ts`, `src/storage/`, and their tests.
+- A factory in which a later node edits an earlier node's output in place, and
+  a node after that consumes it, now fails at the consumer. Such a node has to
+  declare its own output.
+- A `RunStore` that rewrites an output's file while it records the node's end
+  has to update the entry's `sha256`, or the next consumer fails.
+- An entry without a `sha256` (a row written before v7, a store or resume
+  caller that supplies none) is not checked.
+- Every declared output is read once more when its node ends, and once per
+  token that names it.

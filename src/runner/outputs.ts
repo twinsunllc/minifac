@@ -1,3 +1,13 @@
+import { createHash } from "node:crypto";
+import {
+  closeSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync,
+  readlinkSync,
+  statSync,
+} from "node:fs";
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { type OutputSchemaViolation, validateOutputValue } from "../factory/output-schema.js";
@@ -5,6 +15,7 @@ import type {
   FactoryNode,
   NodeOutputEntry,
   NodeOutputIndex,
+  NodeOutputType,
   OutputDef,
   OutputDirectoryDef,
   OutputFileDef,
@@ -120,9 +131,9 @@ async function checkValue(
   if (!s.isFile()) {
     return { unsatisfied: `value output "${key}" expected a file at ${filePath}` };
   }
-  let contents: string;
+  let contents: Buffer;
   try {
-    contents = await readFile(filePath, "utf8");
+    contents = await readFile(filePath);
   } catch (err) {
     return {
       unsatisfied: `value output "${key}" failed to read at ${filePath}: ${(err as Error).message}`,
@@ -130,7 +141,7 @@ async function checkValue(
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(contents);
+    parsed = JSON.parse(contents.toString("utf8"));
   } catch (err) {
     return {
       unsatisfied: `value output "${key}" failed to parse as JSON at ${filePath}: ${(err as Error).message}`,
@@ -146,6 +157,8 @@ async function checkValue(
       path: filePath,
       size: s.size,
       mtime: s.mtimeMs,
+      // The bytes that were parsed, not a second read of the file.
+      sha256: sha256Hex(contents),
     },
   };
 }
@@ -166,14 +179,7 @@ async function checkFile(
     if (!s.isFile()) {
       return { unsatisfied: `file output "${key}" expected a file at ${filePath}` };
     }
-    return {
-      entry: {
-        type: "file",
-        path: filePath,
-        size: s.size,
-        mtime: s.mtimeMs,
-      },
-    };
+    return digestedEntry(key, { type: "file", path: filePath, size: s.size, mtime: s.mtimeMs });
   }
   // No filename → glob `<key>.*`
   let entries: string[];
@@ -209,14 +215,7 @@ async function checkFile(
       unsatisfied: `file output "${key}" matched non-file entry at ${filePath}`,
     };
   }
-  return {
-    entry: {
-      type: "file",
-      path: filePath,
-      size: s.size,
-      mtime: s.mtimeMs,
-    },
-  };
+  return digestedEntry(key, { type: "file", path: filePath, size: s.size, mtime: s.mtimeMs });
 }
 
 async function checkDirectory(
@@ -240,14 +239,95 @@ async function checkDirectory(
   if (walk.fileCount === 0) {
     return { unsatisfied: `directory output "${key}" exists but is empty at ${dirPath}` };
   }
-  return {
-    entry: {
-      type: "directory",
-      path: dirPath,
-      size: walk.totalSize,
-      mtime: walk.latestMtime,
-    },
-  };
+  return digestedEntry(key, {
+    type: "directory",
+    path: dirPath,
+    size: walk.totalSize,
+    mtime: walk.latestMtime,
+  });
+}
+
+/** The entry with its digest. An output that cannot be read cannot be
+ * verified later either, so it is unsatisfied rather than indexed without
+ * one. */
+function digestedEntry(key: string, entry: NodeOutputEntry): OutputCheck {
+  try {
+    return { entry: { ...entry, sha256: digestOutput(entry.type, entry.path) } };
+  } catch (err) {
+    return {
+      unsatisfied: `${entry.type} output "${key}" failed to read at ${entry.path}: ${(err as Error).message}`,
+    };
+  }
+}
+
+/** Hex SHA-256 of `bytes`. */
+export function sha256Hex(bytes: string | Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/**
+ * The content digest of an output on disk (ADR 0057), as recorded in
+ * `NodeOutputEntry.sha256`. Throws when the output is missing, unreadable, or
+ * no longer a regular file / directory.
+ *
+ * - `value`, `file`: hex SHA-256 of the file's bytes.
+ * - `directory`: hex SHA-256 over one line per entry at any depth, sorted by
+ *   relative path (`/`-separated, compared by UTF-16 code unit):
+ *   - a regular file: `<relpath>\0<sha256 of its bytes>\n`;
+ *   - a symlink: `<relpath>\0link:<sha256 of its target string>:<sha256 of the
+ *     file it resolves to, or "-">\n`. A link to a directory is not descended;
+ *   - any other non-directory: `<relpath>\0other\n`.
+ *
+ * Synchronous because `substitute` is.
+ */
+export function digestOutput(type: NodeOutputType, target: string): string {
+  if (type !== "directory") return digestFile(target);
+  const lines: Array<{ relPath: string; content: string }> = [];
+  for (const entry of readdirSync(target, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory()) continue;
+    const full = path.join(entry.parentPath, entry.name);
+    const relPath = path.relative(target, full).split(path.sep).join("/");
+    if (entry.isSymbolicLink()) {
+      const link = sha256Hex(readlinkSync(full));
+      lines.push({ relPath, content: `link:${link}:${digestLinkedFile(full)}` });
+    } else {
+      lines.push({ relPath, content: entry.isFile() ? digestFile(full) : "other" });
+    }
+  }
+  lines.sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
+  return sha256Hex(lines.map((l) => `${l.relPath}\0${l.content}\n`).join(""));
+}
+
+/** The digest of the regular file a symlink resolves to, or `-` when it
+ * dangles or resolves to anything else. */
+function digestLinkedFile(link: string): string {
+  try {
+    if (!statSync(link).isFile()) return "-";
+  } catch {
+    return "-";
+  }
+  return digestFile(link);
+}
+
+const DIGEST_CHUNK = 1024 * 1024;
+
+/** Hex SHA-256 of a regular file, read in chunks: an output may be large. */
+function digestFile(filePath: string): string {
+  const s = statSync(filePath);
+  // Opening a fifo would block, and no other kind has contents to compare.
+  if (!s.isFile()) throw new Error(`not a regular file: ${filePath}`);
+  if (s.size <= DIGEST_CHUNK) return sha256Hex(readFileSync(filePath));
+  const hash = createHash("sha256");
+  const chunk = Buffer.allocUnsafe(DIGEST_CHUNK);
+  const fd = openSync(filePath, "r");
+  try {
+    for (let n = readSync(fd, chunk); n > 0; n = readSync(fd, chunk)) {
+      hash.update(chunk.subarray(0, n));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return hash.digest("hex");
 }
 
 interface DirWalk {

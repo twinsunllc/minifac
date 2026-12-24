@@ -39,7 +39,8 @@ belong in git. See [[0012-Where-State-Lives]].
   back to the session transcript — which is what makes splitting a
   cascade's cost by model possible after the fact.
 - **node_outputs** (schema v3): run_id, node_id, iteration,
-  output_key, output_type, path, size, mtime — an index of declared
+  output_key, output_type, path, size, mtime, sha256 (schema v7, nullable;
+  what a later substitution of the output is checked against) — an index of declared
   [[Outputs]] produced per node iteration. Contents stay on disk
   under `~/.minifac/outputs/<run-id>/<node-id>/<iteration>/`; the row
   records location + metadata only.

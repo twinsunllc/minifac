@@ -22,6 +22,15 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
   `MINIFAC_BASE_SHA` (empty when absent) and also gets
   `GIT_NO_REPLACE_OBJECTS=1`, so git ignores `refs/replace/*`; both override a
   value inherited from the environment. The `minifac` CLI passes no base.
+- **A finished node's outputs are tamper-evident** (SCARIFW-3610, ADR 0057). The
+  runner records a SHA-256 of every declared output when its node ends (the
+  outputs index's new `sha256`, kept in runs.db by schema v7), and checks it
+  whenever `{{ priorResults.<id>.outputs.<key> }}`, with or without `:read`, is
+  substituted. An output that changed or disappeared since fails the node that
+  binds it, before it is dispatched, naming the producing node, the output and
+  both digests. A factory whose node edits an earlier node's output in place
+  must declare a new output instead. Outputs recorded without a digest (runs
+  from before v7) are not checked.
 
 ## [0.6.0] — 2026-12-24
 
