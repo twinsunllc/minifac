@@ -32,6 +32,9 @@ export interface Substitutions {
     cwd?: string;
     outputsDir?: string;
     base_branch?: string;
+    /** The run's recorded base commit. The one `run.*` field whose absence
+     * throws instead of passing through: see `resolveToken`. */
+    base_sha?: string;
     feedback?: string;
     resumed_at?: string;
     follow_up?: string;
@@ -172,6 +175,15 @@ function resolveToken(
     }
     if (field === "base_branch") {
       return run.base_branch ?? null;
+    }
+    if (field === "base_sha") {
+      // SCARIFW-3607: fails closed. A step diffs against this commit, so
+      // neither the literal token nor an empty string nor a branch name may
+      // stand in for one the run never recorded.
+      if (run.base_sha === undefined) {
+        throw new TemplateSubstitutionError("run.base_sha: this run has no recorded base commit");
+      }
+      return run.base_sha;
     }
     if (field === "feedback") {
       // The human answer a resumed run carries (ADR 0042). The EMPTY STRING

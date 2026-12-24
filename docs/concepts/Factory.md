@@ -123,6 +123,10 @@ Recognized namespaces:
   - `run.base_branch` — the branch the worktree was created from
     (empty string under `--in-place` or for brief-less runs). Useful
     as the default for `minifac:check-merge`'s `base` input.
+  - `run.base_sha` — the commit the caller recorded as the run's base
+    before any node ran (`RunOptions.runBaseSha`). Unlike the other
+    `run.*` fields it fails the node that binds it when the run has no
+    recorded base. The `minifac` CLI records none today.
 - `priorResults.<node-id>.outputs.<key>[:read]` — sourced from the
   latest iteration of `<node-id>`'s [[Outputs]]. The no-suffix form
   substitutes the absolute filesystem path; the `:read` suffix inlines

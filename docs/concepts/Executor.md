@@ -58,6 +58,11 @@ iff every command met its `expect`. Full rules: [[0051-Command-Executor]].
 | `result_file` | Optional path under `run.outputs_dir` holding a JSON object merged into the result; not with `result_from` |
 | `github_credential` | Optional, `write` or `none`; carried unread. `none` asks the consumer that builds the node's environment (Scarif's worker) to withhold the GitHub credential; minifac itself withholds nothing |
 
+Every command's environment carries `MINIFAC_BASE_SHA`, the commit
+`{{ run.base_sha }}` resolves to or the empty string when the run recorded
+none, and `GIT_NO_REPLACE_OBJECTS=1`, so git ignores `refs/replace/*`
+(SCARIFW-3607). Both replace a value inherited from the environment.
+
 `result.json` holds the merged keys plus `commands`, one entry per command
 reached: `id`, `exit_code`, `signal`, `duration_ms`, `host_missing`,
 `timed_out`, `met`, and `stdout_tail` / `stderr_tail` (each at most 8192

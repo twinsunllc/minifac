@@ -13,6 +13,8 @@ import {
   substituteInputs,
 } from "./substitute.js";
 
+const BASE_SHA = "a".repeat(40);
+
 function brief(overrides: Partial<Brief> = {}): Brief {
   return {
     frontmatter: {
@@ -193,6 +195,28 @@ describe("substitute (Substitutions record)", () => {
     expect(substitute("base={{ run.base_branch }}", { run: { cwd: "/wt" } })).toBe(
       "base={{ run.base_branch }}",
     );
+  });
+
+  it("substitutes {{ run.base_sha }}", () => {
+    expect(substitute("git diff {{ run.base_sha }}", { run: { base_sha: BASE_SHA } })).toBe(
+      `git diff ${BASE_SHA}`,
+    );
+    const shell = substituteForShell("git diff {{ run.base_sha }}", {
+      run: { base_sha: BASE_SHA },
+    });
+    expect(Object.values(shell.env)).toEqual([BASE_SHA]);
+  });
+
+  it.each([
+    ["no other run field", {}],
+    ["a base branch in scope", { base_branch: "main" }],
+  ])("throws for {{ run.base_sha }} when it is absent, with %s", (_label, run) => {
+    for (const render of [substitute, substituteForShell]) {
+      expect(() => render("git diff {{ run.base_sha }}", { run })).toThrow(
+        TemplateSubstitutionError,
+      );
+      expect(() => render("git diff {{ run.base_sha }}", { run })).toThrow(/run\.base_sha/);
+    }
   });
 
   it("leaves unknown run.* field verbatim even with both fields in scope", () => {
