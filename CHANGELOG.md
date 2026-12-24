@@ -11,6 +11,8 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-24
+
 ### Added
 
 - **`{{ run.base_sha }}` and `MINIFAC_BASE_SHA`** (SCARIFW-3607). A caller of
@@ -624,7 +626,8 @@ Initial public release.
   (`scripts/check-dep-freshness.mjs`)
 - npm publish gated through OIDC trusted publisher with provenance
 
-[Unreleased]: https://github.com/twinsunllc/minifac/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/twinsunllc/minifac/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/twinsunllc/minifac/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/twinsunllc/minifac/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/twinsunllc/minifac/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/twinsunllc/minifac/compare/v0.3.0...v0.4.0
