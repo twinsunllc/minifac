@@ -1,9 +1,12 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Brief } from "../brief/loader.js";
 import type { NodeResult } from "../executor/types.js";
+import type { NodeOutputEntry } from "../factory/schema.js";
+import { scanOutput } from "./outputs.js";
 import {
   PRIOR_RESULTS_READ_CAP,
   TemplateSubstitutionError,
@@ -11,6 +14,7 @@ import {
   substituteBriefTokens,
   substituteForShell,
   substituteInputs,
+  verifyPriorOutputs,
 } from "./substitute.js";
 
 const BASE_SHA = "a".repeat(40);
@@ -713,5 +717,150 @@ describe("substitute node.* / edge.* (ADR 0050)", () => {
     expect(
       substitute("pass {{ inputs.p }}", { ...subs, inputs: { p: "#{{ node.iteration }}" } }),
     ).toBe("pass #3");
+  });
+});
+
+describe("substitute priorResults outputs: tamper check (ADR 0057)", () => {
+  let dir: string;
+  let file: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "subs-tamper-"));
+    file = path.join(dir, "result.json");
+    await writeFile(file, '{"from":"a"}');
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  function entry(type: NodeOutputEntry["type"], target: string): NodeOutputEntry {
+    const { size, digest } = scanOutput(type, target);
+    return { type, path: target, size, mtime: 1, sha256: digest() };
+  }
+  function render(out: NodeOutputEntry, suffix = ""): string {
+    return substitute(`{{ priorResults.a.outputs.result${suffix} }}`, {
+      priorResults: new Map([["a", nodeResult("a", { result: out })]]),
+    });
+  }
+
+  it("an unchanged output substitutes as before, by path and by :read", () => {
+    const out = entry("value", file);
+    expect(render(out)).toBe(file);
+    expect(render(out, ":read")).toBe('{"from":"a"}');
+  });
+
+  it.each(["", ":read"])(
+    "a rewritten output throws, naming both digests (token suffix %j)",
+    async (suffix) => {
+      const out = entry("value", file);
+      await writeFile(file, '{"from":"b"}');
+      expect(() => render(out, suffix)).toThrowError(
+        new TemplateSubstitutionError(
+          `output changed after its node finished (node "a", output "result", path "${file}", expected sha256 ${out.sha256}, found ${scanOutput("value", file).digest()})`,
+        ),
+      );
+    },
+  );
+
+  it.each(["", ":read"])(
+    "a deleted output throws the same way (token suffix %j)",
+    async (suffix) => {
+      const out = entry("value", file);
+      await rm(file);
+      expect(() => render(out, suffix)).toThrowError(
+        /^output changed after its node finished \(node "a", output "result", .*found nothing readable: .*ENOENT/,
+      );
+    },
+  );
+
+  it.each(["", ":read"])(
+    "an output replaced by a fifo throws and does not block (token suffix %j)",
+    async (suffix) => {
+      const out = entry("value", file);
+      await rm(file);
+      execFileSync("mkfifo", [file]);
+      expect(() => render(out, suffix)).toThrowError(/output changed after .*not a regular file/);
+    },
+  );
+
+  it(":read of an output grown past the cap names the change, not the size", async () => {
+    const out = entry("value", file);
+    await writeFile(file, "x".repeat(PRIOR_RESULTS_READ_CAP + 1));
+    expect(() => render(out, ":read")).toThrowError(/output changed after its node finished/);
+  });
+
+  it(":read of an unchanged output over the cap still names the size", async () => {
+    await writeFile(file, "x".repeat(PRIOR_RESULTS_READ_CAP + 1));
+    expect(() => render(entry("value", file), ":read")).toThrowError(/output too large/);
+  });
+
+  // Sparse, so it costs no disk; a digest of it would take a second or more, and
+  // the error would then name one.
+  const HUGE = 1024 ** 3;
+
+  it.each([
+    ["value", ""],
+    ["value", ":read"],
+    ["file", ""],
+  ] as const)(
+    "a %s output replaced by a huge file is refused by size, unread (token suffix %j)",
+    async (type, suffix) => {
+      const out = entry(type, file);
+      await truncate(file, HUGE);
+      expect(() => render(out, suffix)).toThrowError(
+        new TemplateSubstitutionError(
+          `output changed after its node finished (node "a", output "result", path "${file}", expected sha256 ${out.sha256}, found ${HUGE} bytes where it finished with ${out.size})`,
+        ),
+      );
+    },
+  );
+
+  it("a directory output with a file replaced by a huge one is refused by size, unread", async () => {
+    const out = entry("directory", dir);
+    await truncate(file, HUGE);
+    expect(() => render(out)).toThrowError(
+      new RegExp(`found ${HUGE} bytes where it finished with ${out.size}\\)$`),
+    );
+  });
+
+  it("a directory output with a file added throws", async () => {
+    const out = entry("directory", dir);
+    expect(render(out)).toBe(dir);
+    await writeFile(path.join(dir, "added"), "");
+    expect(() => render(out)).toThrowError(/output changed after its node finished/);
+  });
+
+  it("an entry without a sha256 is not checked: a rewritten file reads, a deleted one keeps its path and read error", async () => {
+    const { sha256: _, ...out } = entry("value", file);
+    await writeFile(file, '{"from":"b"}');
+    expect(render(out, ":read")).toBe('{"from":"b"}');
+    await rm(file);
+    expect(render(out)).toBe(file);
+    expect(() => render(out, ":read")).toThrowError(/^failed to read output for :read/);
+  });
+
+  describe("verifyPriorOutputs", () => {
+    it("passes unchanged outputs, a node without any, and an entry without a sha256", async () => {
+      const legacy = { ...entry("value", file), path: path.join(dir, "gone"), sha256: undefined };
+      expect(() =>
+        verifyPriorOutputs([
+          nodeResult("none", null),
+          nodeResult("a", { legacy, result: entry("value", file) }),
+        ]),
+      ).not.toThrow();
+    });
+
+    it("checks every output of every iteration, not only the first or the latest", async () => {
+      const kept = path.join(dir, "kept.json");
+      await writeFile(kept, "1");
+      const older = nodeResult("a", {
+        kept: entry("value", kept),
+        result: entry("value", file),
+      });
+      const newer = nodeResult("a", { kept: entry("value", kept) }, 2);
+      await writeFile(file, '{"from":"b"}');
+      expect(() => verifyPriorOutputs([newer, older, newer])).toThrowError(
+        /^output changed after its node finished \(node "a", output "result", /,
+      );
+    });
   });
 });

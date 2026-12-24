@@ -1,0 +1,1 @@
+ALTER TABLE node_outputs ADD COLUMN sha256 TEXT;

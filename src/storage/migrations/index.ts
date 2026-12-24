@@ -95,6 +95,10 @@ const SQL_0006 = `
 ALTER TABLE node_executions ADD COLUMN outcome TEXT;
 `;
 
+const SQL_0007 = `
+ALTER TABLE node_outputs ADD COLUMN sha256 TEXT;
+`;
+
 export interface Migration {
   version: number;
   name: string;
@@ -108,6 +112,7 @@ export const MIGRATIONS: readonly Migration[] = Object.freeze([
   { version: 4, name: "add_session_id", sql: SQL_0004 },
   { version: 5, name: "add_run_library", sql: SQL_0005 },
   { version: 6, name: "add_node_outcome", sql: SQL_0006 },
+  { version: 7, name: "add_node_output_sha256", sql: SQL_0007 },
 ]);
 
 export function highestMigration(): number {

@@ -203,8 +203,8 @@ export class SqliteRunStore implements RunStore {
     if (keys.length === 0) return;
     const stmt = this.db.prepare(
       `INSERT OR REPLACE INTO node_outputs
-        (run_id, node_id, iteration, output_key, output_type, path, size, mtime)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        (run_id, node_id, iteration, output_key, output_type, path, size, mtime, sha256)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const key of keys) {
       const entry = outputs[key];
@@ -218,6 +218,7 @@ export class SqliteRunStore implements RunStore {
         entry.path,
         Math.trunc(entry.size),
         Math.trunc(entry.mtime),
+        entry.sha256 ?? null,
       );
     }
   }
@@ -233,7 +234,7 @@ export class SqliteRunStore implements RunStore {
       clauses.push("iteration = ?");
       args.push(filter.iteration);
     }
-    const sql = `SELECT run_id, node_id, iteration, output_key, output_type, path, size, mtime
+    const sql = `SELECT run_id, node_id, iteration, output_key, output_type, path, size, mtime, sha256
        FROM node_outputs
        WHERE ${clauses.join(" AND ")}
        ORDER BY node_id ASC, iteration ASC, output_key ASC`;
@@ -246,6 +247,7 @@ export class SqliteRunStore implements RunStore {
       path: string;
       size: number;
       mtime: number;
+      sha256: string | null;
     }>;
     return rows.map((r) => ({
       runId: r.run_id,
@@ -256,6 +258,7 @@ export class SqliteRunStore implements RunStore {
       path: r.path,
       size: r.size,
       mtime: r.mtime,
+      ...(r.sha256 !== null ? { sha256: r.sha256 } : {}),
     }));
   }
 

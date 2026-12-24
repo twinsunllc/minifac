@@ -85,6 +85,16 @@ Missing prior results, missing keys, or `null`-outputs entries
 substitute the empty string (same convention as missing-optional
 brief / inputs fields).
 
+Before it dispatches a node, the runner checks every output of every earlier
+dispatch against the size and SHA-256 it recorded when the producing node ended
+([[0057-Output-Digests-Over-Read-Only-Outputs]]). If one has changed since, or
+is gone, the node about to start fails instead, with `output changed after its
+node finished (node "…", output "…", path "…", expected sha256 …, found …)`.
+That holds whether the node names the output in a token, opens a path it finds
+in the prior-results preamble, or uses neither. So a node must not edit or
+delete an earlier node's output: it declares its own. A file changed after the
+check, while the reading node runs, is not caught for that node.
+
 A node's outputs are addressable **whether it succeeded or failed**
 ([[0041-Failed-Node-Outputs]]). A verdict that routes by failing —
 evaluate's `revise`, verify's red CI — keeps its `result.json`
@@ -314,4 +324,5 @@ the index lifecycle), [[Worktree]] (where outputs do **not** live —
 they're separate, run-scoped, persistent across worktree pruning),
 [[0027-Node-Outputs]] (the validation contract), and
 [[0028-Node-Outputs-Nudge]] (the nudge-loop softening), and
-[[0054-Step-Output-Schema]] (step-declared outputs and `schema:`).
+[[0054-Step-Output-Schema]] (step-declared outputs and `schema:`), and
+[[0057-Output-Digests-Over-Read-Only-Outputs]] (the tamper check).

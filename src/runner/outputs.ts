@@ -1,3 +1,15 @@
+import { createHash } from "node:crypto";
+import {
+  type Stats,
+  closeSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { type OutputSchemaViolation, validateOutputValue } from "../factory/output-schema.js";
@@ -5,6 +17,7 @@ import type {
   FactoryNode,
   NodeOutputEntry,
   NodeOutputIndex,
+  NodeOutputType,
   OutputDef,
   OutputDirectoryDef,
   OutputFileDef,
@@ -120,9 +133,9 @@ async function checkValue(
   if (!s.isFile()) {
     return { unsatisfied: `value output "${key}" expected a file at ${filePath}` };
   }
-  let contents: string;
+  let contents: Buffer;
   try {
-    contents = await readFile(filePath, "utf8");
+    contents = await readFile(filePath);
   } catch (err) {
     return {
       unsatisfied: `value output "${key}" failed to read at ${filePath}: ${(err as Error).message}`,
@@ -130,7 +143,7 @@ async function checkValue(
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(contents);
+    parsed = JSON.parse(contents.toString("utf8"));
   } catch (err) {
     return {
       unsatisfied: `value output "${key}" failed to parse as JSON at ${filePath}: ${(err as Error).message}`,
@@ -146,6 +159,8 @@ async function checkValue(
       path: filePath,
       size: s.size,
       mtime: s.mtimeMs,
+      // The bytes that were parsed, not a second read of the file.
+      sha256: sha256Hex(contents),
     },
   };
 }
@@ -166,14 +181,7 @@ async function checkFile(
     if (!s.isFile()) {
       return { unsatisfied: `file output "${key}" expected a file at ${filePath}` };
     }
-    return {
-      entry: {
-        type: "file",
-        path: filePath,
-        size: s.size,
-        mtime: s.mtimeMs,
-      },
-    };
+    return digestedEntry(key, { type: "file", path: filePath, size: s.size, mtime: s.mtimeMs });
   }
   // No filename → glob `<key>.*`
   let entries: string[];
@@ -209,14 +217,7 @@ async function checkFile(
       unsatisfied: `file output "${key}" matched non-file entry at ${filePath}`,
     };
   }
-  return {
-    entry: {
-      type: "file",
-      path: filePath,
-      size: s.size,
-      mtime: s.mtimeMs,
-    },
-  };
+  return digestedEntry(key, { type: "file", path: filePath, size: s.size, mtime: s.mtimeMs });
 }
 
 async function checkDirectory(
@@ -236,56 +237,180 @@ async function checkDirectory(
       unsatisfied: `directory output "${key}" expected a directory at ${dirPath}`,
     };
   }
-  const walk = await walkDirectory(dirPath);
-  if (walk.fileCount === 0) {
+  let scan: OutputScan;
+  try {
+    scan = scanOutput("directory", dirPath);
+  } catch (err) {
+    return {
+      unsatisfied: `directory output "${key}" failed to read at ${dirPath}: ${(err as Error).message}`,
+    };
+  }
+  if (scan.fileCount === 0) {
     return { unsatisfied: `directory output "${key}" exists but is empty at ${dirPath}` };
   }
+  return digestedEntry(
+    key,
+    { type: "directory", path: dirPath, size: scan.size, mtime: scan.latestMtime },
+    scan,
+  );
+}
+
+/** The entry with its digest. An output that cannot be read cannot be
+ * verified later either, so it is unsatisfied rather than indexed without
+ * one. */
+function digestedEntry(key: string, entry: NodeOutputEntry, scan?: OutputScan): OutputCheck {
+  try {
+    const { digest } = scan ?? scanOutput(entry.type, entry.path);
+    return { entry: { ...entry, sha256: digest() } };
+  } catch (err) {
+    return {
+      unsatisfied: `${entry.type} output "${key}" failed to read at ${entry.path}: ${(err as Error).message}`,
+    };
+  }
+}
+
+/** Hex SHA-256 of `bytes`. */
+export function sha256Hex(bytes: string | Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** What a stat of an output shows, before any of its contents are read. */
+export interface OutputScan {
+  /** Bytes in the file, or in every regular file a directory's digest covers. */
+  size: number;
+  fileCount: number;
+  latestMtime: number;
+  /** Read the contents and return the digest {@link digestOutput} describes. */
+  digest: () => string;
+}
+
+/**
+ * Stat an output without reading it, so a caller can compare `size` first:
+ * hashing runs on the runner's own thread, and an output replaced by a sparse
+ * 1 TB file would hold it for as long as that takes to read. Throws when the
+ * output is missing, unreadable, or no longer a regular file / directory.
+ */
+export function scanOutput(type: NodeOutputType, target: string): OutputScan {
+  if (type === "directory") return scanDirectory(target);
+  const s = statSync(target);
+  // Opening a fifo would block, and no other kind has contents to compare.
+  if (!s.isFile()) throw new Error(`not a regular file: ${target}`);
   return {
-    entry: {
-      type: "directory",
-      path: dirPath,
-      size: walk.totalSize,
-      mtime: walk.latestMtime,
-    },
+    size: s.size,
+    fileCount: 1,
+    latestMtime: s.mtimeMs,
+    digest: () => digestFile(target),
   };
 }
 
-interface DirWalk {
-  fileCount: number;
-  totalSize: number;
-  latestMtime: number;
+/**
+ * The content digest of an output on disk (ADR 0057), as recorded in
+ * `NodeOutputEntry.sha256`. Throws as {@link scanOutput} does.
+ *
+ * - `value`, `file`: hex SHA-256 of the file's bytes.
+ * - `directory`: hex SHA-256 over one line per entry at any depth, sorted by
+ *   relative path (`/`-separated, compared by UTF-16 code unit):
+ *   - a regular file: `<relpath>\0<sha256 of its bytes>\n`;
+ *   - a symlink: `<relpath>\0link:<sha256 of its target string>:<sha256 of the
+ *     file it resolves to, or "-">\n`. One that resolves to a directory is
+ *     also descended, its entries listed under the link's path;
+ *   - any other non-directory: `<relpath>\0other\n`.
+ *
+ *   Names are walked in sorted order and each directory is listed once, at the
+ *   first path that reaches it, so a link cycle ends.
+ *
+ * Synchronous because `substitute` is.
+ */
+export function digestOutput(type: NodeOutputType, target: string): string {
+  return scanOutput(type, target).digest();
 }
 
-async function walkDirectory(dir: string): Promise<DirWalk> {
+/** `readdirSync`'s own `recursive` is not used: whether it follows a link to a
+ * directory is undocumented and differs between Node versions. */
+function scanDirectory(target: string): OutputScan {
+  const lines: Array<{ relPath: string; content: () => string }> = [];
+  const listed = new Set<string>();
+  let size = 0;
   let fileCount = 0;
-  let totalSize = 0;
   let latestMtime = 0;
-  async function recurse(current: string): Promise<void> {
-    let entries: string[];
-    try {
-      entries = await readdir(current);
-    } catch {
-      return;
-    }
-    for (const name of entries) {
-      const full = path.join(current, name);
-      let s: Awaited<ReturnType<typeof stat>>;
-      try {
-        s = await stat(full);
-      } catch {
-        continue;
+
+  const addFile = (s: Stats): void => {
+    size += s.size;
+    fileCount += 1;
+    if (s.mtimeMs > latestMtime) latestMtime = s.mtimeMs;
+  };
+  const list = (dir: string, prefix: string): void => {
+    const real = realpathSync(dir);
+    if (listed.has(real)) return;
+    listed.add(real);
+    const entries = readdirSync(dir, { withFileTypes: true });
+    entries.sort((a, b) => compareCodeUnits(a.name, b.name));
+    for (const entry of entries) {
+      const full = path.join(entry.parentPath, entry.name);
+      const relPath = `${prefix}${entry.name}`;
+      if (entry.isDirectory()) {
+        list(full, `${relPath}/`);
+      } else if (entry.isSymbolicLink()) {
+        const link = `link:${sha256Hex(readlinkSync(full))}`;
+        const s = statLinked(full);
+        if (s?.isFile()) {
+          addFile(s);
+          lines.push({ relPath, content: () => `${link}:${digestFile(full)}` });
+        } else {
+          lines.push({ relPath, content: () => `${link}:-` });
+          if (s?.isDirectory()) list(full, `${relPath}/`);
+        }
+      } else if (entry.isFile()) {
+        addFile(statSync(full));
+        lines.push({ relPath, content: () => digestFile(full) });
+      } else {
+        lines.push({ relPath, content: () => "other" });
       }
-      if (s.isDirectory()) {
-        await recurse(full);
-      } else if (s.isFile()) {
-        fileCount += 1;
-        totalSize += s.size;
-        if (s.mtimeMs > latestMtime) latestMtime = s.mtimeMs;
-      }
     }
+  };
+  list(target, "");
+
+  lines.sort((a, b) => compareCodeUnits(a.relPath, b.relPath));
+  return {
+    size,
+    fileCount,
+    latestMtime,
+    digest: () => sha256Hex(lines.map((l) => `${l.relPath}\0${l.content()}\n`).join("")),
+  };
+}
+
+function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** What a symlink resolves to, or null when it dangles. */
+function statLinked(link: string): Stats | null {
+  try {
+    return statSync(link);
+  } catch {
+    return null;
   }
-  await recurse(dir);
-  return { fileCount, totalSize, latestMtime };
+}
+
+const DIGEST_CHUNK = 1024 * 1024;
+
+/** Hex SHA-256 of a regular file, read in chunks: an output may be large. */
+function digestFile(filePath: string): string {
+  const s = statSync(filePath);
+  // Opening a fifo would block, and no other kind has contents to compare.
+  if (!s.isFile()) throw new Error(`not a regular file: ${filePath}`);
+  if (s.size <= DIGEST_CHUNK) return sha256Hex(readFileSync(filePath));
+  const hash = createHash("sha256");
+  const chunk = Buffer.allocUnsafe(DIGEST_CHUNK);
+  const fd = openSync(filePath, "r");
+  try {
+    for (let n = readSync(fd, chunk); n > 0; n = readSync(fd, chunk)) {
+      hash.update(chunk.subarray(0, n));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return hash.digest("hex");
 }
 
 export async function listDirectoryFiles(

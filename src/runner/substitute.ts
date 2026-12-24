@@ -1,7 +1,8 @@
 import { readFileSync, statSync } from "node:fs";
 import type { Brief } from "../brief/loader.js";
 import type { NodeResult } from "../executor/types.js";
-import type { NodeOutputIndex } from "../factory/schema.js";
+import type { NodeOutputEntry, NodeOutputIndex } from "../factory/schema.js";
+import { scanOutput, sha256Hex } from "./outputs.js";
 import type { SplitIntegrationState, SplitState } from "./resume.js";
 
 /** `{{ <ns>.<field>[.<key>...] }}`. The optional dotted sub-path (group 3)
@@ -277,6 +278,7 @@ function substitutePriorResults(input: string, subs: Substitutions, emit: Emit):
         return emit("");
       }
       if (!isRead) {
+        verifyOutput(nodeId, outputKey, entry);
         return emit(entry.path);
       }
       // :read suffix — directory outputs are not valid.
@@ -287,29 +289,74 @@ function substitutePriorResults(input: string, subs: Substitutions, emit: Emit):
       }
       // Check size cap before reading.
       let size = entry.size;
+      let content: Buffer | undefined;
+      let readError: Error | undefined;
       try {
         const s = statSync(entry.path);
+        // Reading a fifo would block.
+        if (!s.isFile()) throw new Error(`not a regular file: ${entry.path}`);
         size = s.size;
+        if (size <= PRIOR_RESULTS_READ_CAP) content = readFileSync(entry.path);
       } catch (err) {
+        readError = err as Error;
+      }
+      // Before either error below, so a change that also broke the read is
+      // reported as the change.
+      verifyOutput(nodeId, outputKey, entry, content);
+      if (readError !== undefined) {
         throw new TemplateSubstitutionError(
-          `failed to read output for :read substitution (node "${nodeId}", output "${outputKey}", path "${entry.path}"): ${(err as Error).message}`,
+          `failed to read output for :read substitution (node "${nodeId}", output "${outputKey}", path "${entry.path}"): ${readError.message}`,
         );
       }
-      if (size > PRIOR_RESULTS_READ_CAP) {
+      if (content === undefined) {
         throw new TemplateSubstitutionError(
           `output too large for :read substitution (node "${nodeId}", output "${outputKey}", size ${size} bytes, cap ${PRIOR_RESULTS_READ_CAP} bytes)`,
         );
       }
-      let content: string;
-      try {
-        content = readFileSync(entry.path, "utf8");
-      } catch (err) {
-        throw new TemplateSubstitutionError(
-          `failed to read output for :read substitution (node "${nodeId}", output "${outputKey}", path "${entry.path}"): ${(err as Error).message}`,
-        );
-      }
-      return emit(content);
+      return emit(content.toString("utf8"));
     },
+  );
+}
+
+/**
+ * Verify every output of every prior result, all iterations included, before
+ * a node is dispatched with them (ADR 0057). Throws on the first that changed,
+ * whether or not any token names it.
+ */
+export function verifyPriorOutputs(priorResults: readonly NodeResult[]): void {
+  for (const { nodeId, outputs } of priorResults) {
+    for (const [key, entry] of Object.entries(outputs ?? {})) verifyOutput(nodeId, key, entry);
+  }
+}
+
+/**
+ * Throw when an earlier node's output is not what that node finished with
+ * (ADR 0057): its size or its digest differs, or it can no longer be read. An
+ * entry with no recorded digest is not checked. `content` is the bytes about to
+ * be substituted, so that they and not a second read are what is checked. The
+ * size is compared before anything is hashed, so an output replaced by a huge
+ * file does not hold the runner's thread while it is read.
+ */
+function verifyOutput(
+  nodeId: string,
+  outputKey: string,
+  entry: NodeOutputEntry,
+  content?: Buffer,
+): void {
+  if (entry.sha256 === undefined) return;
+  let found: string;
+  try {
+    const { size, digest } =
+      content === undefined
+        ? scanOutput(entry.type, entry.path)
+        : { size: content.length, digest: () => sha256Hex(content) };
+    found = size === entry.size ? digest() : `${size} bytes where it finished with ${entry.size}`;
+  } catch (err) {
+    found = `nothing readable: ${(err as Error).message}`;
+  }
+  if (found === entry.sha256) return;
+  throw new TemplateSubstitutionError(
+    `output changed after its node finished (node "${nodeId}", output "${outputKey}", path "${entry.path}", expected sha256 ${entry.sha256}, found ${found})`,
   );
 }
 

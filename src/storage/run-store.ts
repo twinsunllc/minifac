@@ -148,6 +148,9 @@ export interface NodeOutputRow {
   path: string;
   size: number;
   mtime: number;
+  /** `NodeOutputEntry.sha256` as recorded. Absent for a row written without
+   * one (schema v6 and earlier). */
+  sha256?: string;
 }
 
 export interface GetNodeOutputsFilter {

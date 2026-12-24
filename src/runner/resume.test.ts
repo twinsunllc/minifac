@@ -11,6 +11,7 @@ import {
 } from "./resume.js";
 
 const RUN_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+const PLAN_SHA = "a".repeat(64);
 
 describe("resumeStateFromStore", () => {
   let dir: string;
@@ -45,7 +46,8 @@ describe("resumeStateFromStore", () => {
     await store.recordNodeEnd(RUN_ID, "plan", 1, { status: "failed", at: 1_200 });
     await store.recordNodeStart(RUN_ID, "plan", 2, 1_300);
     await store.recordNodeOutputs(RUN_ID, "plan", 2, {
-      result: { type: "value", path: planResultPath, size: 16, mtime: 1_350 },
+      result: { type: "value", path: planResultPath, size: 16, mtime: 1_350, sha256: PLAN_SHA },
+      legacy: { type: "value", path: planResultPath, size: 16, mtime: 1_350 },
     });
     await store.recordNodeEnd(RUN_ID, "plan", 2, {
       status: "succeeded",
@@ -97,8 +99,12 @@ describe("resumeStateFromStore", () => {
       // Timestamps are rebased onto ms-since-run-start.
       startedAt: 300,
       endedAt: 400,
-      outputs: { result: { type: "value", path: planResultPath, size: 16, mtime: 1_350 } },
+      outputs: {
+        result: { type: "value", path: planResultPath, size: 16, mtime: 1_350, sha256: PLAN_SHA },
+      },
     });
+    // Recorded without a digest: rebuilt without one, so it is not verified.
+    expect(byNode.plan?.outputs?.legacy).not.toHaveProperty("sha256");
     expect(byNode.evaluate).toMatchObject({
       nodeId: "evaluate",
       iteration: 1,
