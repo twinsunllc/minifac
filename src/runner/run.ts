@@ -74,6 +74,14 @@ export interface RunOptions {
    * token substitutes the empty string (so executors can detect the
    * "in-place / no base branch" case via their own `with:` validation). */
   runBaseBranch?: string;
+  /** Optional commit the run's work is based on, recorded by the caller
+   * before any node ran and outside the checkout (SCARIFW-3607). Resolves
+   * `{{ run.base_sha }}` and every command's `MINIFAC_BASE_SHA`. A full
+   * lowercase hex object id (40 or 64 characters); anything else counts as
+   * absent, and then the token fails the node that binds it and the variable
+   * is empty. minifac does not persist it: a caller resuming a run passes the
+   * value it recorded at the first start. */
+  runBaseSha?: string;
   /** Optional persistence backend. */
   store?: RunStore;
   /** Optional pre-generated run id. */
@@ -138,6 +146,9 @@ export type NodeBoundaryDecision = "continue" | "park";
 
 export const DEFAULT_NODE_BOUNDARY_TIMEOUT_MS = 10_000;
 
+/** A full object id, SHA-1 or SHA-256, as git prints it. */
+const COMMIT_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 interface QueueItem {
   nodeId: string;
   /** True for the single dispatch an ANSWER-resumed run is seeded with. That
@@ -170,6 +181,8 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
   const runScope: NonNullable<Substitutions["run"]> = {};
   if (runCwd !== undefined && runCwd.length > 0) runScope.cwd = runCwd;
   if (runBaseBranch !== undefined) runScope.base_branch = runBaseBranch;
+  const runBaseSha = options.runBaseSha;
+  if (runBaseSha !== undefined && COMMIT_SHA_RE.test(runBaseSha)) runScope.base_sha = runBaseSha;
   // `{{ run.feedback }}` resolves for EVERY run, not only a resumed one: a
   // step that binds it must never hand the model the literal token, and a
   // run nobody answered has the empty answer. Set unconditionally so the
@@ -653,8 +666,9 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
       nodeSubs.priorResults = priorMap;
 
       let resolvedNode: ResolvedNode = { ...node, id: nodeId };
-      // `command` nodes only (ADR 0051): each command's `run` token env,
-      // keyed by command id, handed to the executor through the RunContext.
+      // `command` nodes only (ADR 0051): each command's `run` token env and
+      // the runner-set variables (SCARIFW-3607), keyed by command id, handed
+      // to the executor through the RunContext.
       let commandEnv: Record<string, Record<string, string>> | undefined;
       if ((nodeSubs.brief || nodeSubs.run || nodeSubs.inputs) && node.with) {
         const nextWith: Record<string, unknown> = { ...node.with };
@@ -1628,6 +1642,12 @@ function extractReason(status: "succeeded" | "failed", meta: unknown): string | 
  * not shell, through {@link substitute}. Returns `null` when `commands` is not
  * a list; the executor's own validation reports that. Entries that are not
  * objects are passed on untouched for the same reason.
+ *
+ * Every command's env also carries `MINIFAC_BASE_SHA`, the run's recorded base
+ * commit or the empty string, and `GIT_NO_REPLACE_OBJECTS=1`, so a
+ * `refs/replace/*` object an earlier node made does not change what git reads
+ * (SCARIFW-3607). The executor spreads this env over `process.env`, so an
+ * inherited value of either name does not survive.
  */
 function renderCommandWith(
   withValue: Record<string, unknown>,
@@ -1638,6 +1658,7 @@ function renderCommandWith(
   env: Record<string, Record<string, string>>;
 } | null {
   if (!Array.isArray(withValue.commands)) return null;
+  const runnerEnv = { MINIFAC_BASE_SHA: subs.run?.base_sha ?? "", GIT_NO_REPLACE_OBJECTS: "1" };
   const env: Record<string, Record<string, string>> = {};
   const commands = withValue.commands.map((entry: unknown) => {
     if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return entry;
@@ -1645,7 +1666,7 @@ function renderCommandWith(
     if (typeof cmd.run === "string") {
       const shell = substituteForShell(cmd.run, subs);
       cmd.run = shell.text;
-      if (typeof cmd.id === "string") env[cmd.id] = shell.env;
+      if (typeof cmd.id === "string") env[cmd.id] = { ...shell.env, ...runnerEnv };
     }
     if (typeof cmd.cwd === "string") cmd.cwd = substitute(cmd.cwd, subs);
     return cmd;
