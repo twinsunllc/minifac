@@ -1,5 +1,6 @@
-// A node that rewrites the code a later `command` node runs (ADR 0058): real
-// loader, real runner, real `/bin/sh` children, real files.
+// A node that rewrites the code a later node runs or reads (ADR 0058, widened to
+// every executor by ADR 0059): real loader, real runner, real `/bin/sh`
+// children, real files.
 
 import { existsSync, readFileSync, readlinkSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -134,7 +135,7 @@ const TAMPERS = [
   ],
 ] as const;
 
-describe("a command node runs the code the run started with", () => {
+describe("a node runs the code the run started with", () => {
   it.each(TAMPERS)("an agent %s: the command node never starts", async (_name, tamper, line) => {
     const { result, stderr, ran } = await runGate(tamper, { codeTrees: codeTrees() });
     expect(result).toMatchObject({
