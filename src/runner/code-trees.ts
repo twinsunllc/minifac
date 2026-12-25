@@ -40,7 +40,7 @@ export interface CodeTreeChange extends CodeTree {
 
 /** Directories that change without anyone changing code: git refreshes its
  * index on a read, and Python writes bytecode beside a module it imports. The
- * `command` executor keeps Python from reading that bytecode back. */
+ * `command` and `claude` executors keep Python from reading that bytecode back. */
 const SKIPPED_DIRECTORIES = new Set([".git", "__pycache__"]);
 
 /** An entry before its contents are read. */

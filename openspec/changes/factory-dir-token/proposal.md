@@ -19,6 +19,10 @@ at all (SCARIFW-3628, a follow-up of SCARIFW-3612 and SCARIFW-3623).
 - **ADDED** `factory-schema` "Cwd-relative factory path warning": the loader
   warns (`cwd_factory_path`) on a node that names `<name>-factory` relative to the
   run's cwd. It is never a load error.
+- **ADDED** `node-executor` "Claude executor Python bytecode isolation": each
+  `claude` node gets an empty `PYTHONPYCACHEPREFIX` of its own and
+  `PYTHONDONTWRITEBYTECODE=1`, as each command already does, because the
+  code-tree check skips `__pycache__`.
 - **CHANGED** the code-tree check (change `code-tree-digests`, not yet archived,
   amended in place): it runs before every dispatch, whatever the executor, not
   only before `command` nodes.
@@ -28,6 +32,7 @@ Why, and the alternatives: ADR 0059.
 ## Impact
 
 - `src/runner/run.ts`, `src/runner/substitute.ts`, `src/executor/types.ts`,
+  `src/executor/claude.ts`,
   `src/factory/cwd-factory-paths.ts` (new), `src/factory/loader.ts`,
   `src/index.ts`, and their tests.
 - A graph whose node writes into a checked tree now fails at its next node of any

@@ -162,6 +162,9 @@
 
 import { spawn as nodeSpawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { z } from "zod";
 import type { NodeEvent, NodeExecutor, NodeResult, ResolvedNode, RunContext } from "./types.js";
 
@@ -198,7 +201,7 @@ const WithSchema = z
     emit_sentinel_instructions: z.boolean().optional(),
     // Carried, not read: `none` asks the consumer that runs the graph
     // (Scarif's worker) to withhold the GitHub credential from the node.
-    // This executor withholds nothing, emits no flag and adds no env; absent
+    // This executor withholds nothing, emits no flag and adds no env for it; absent
     // means `write`.
     github_credential: z.enum(["write", "none"]).optional(),
   })
@@ -270,7 +273,7 @@ const PERMISSION_MODE_FLAG: Record<NonNullable<ClaudeWith["permission_mode"]>, s
 export type SpawnLike = (
   command: string,
   args: readonly string[],
-  options: { cwd: string },
+  options: { cwd: string; env: NodeJS.ProcessEnv },
 ) => ChildProcess;
 
 export interface ClaudeExecutorOptions {
@@ -418,6 +421,24 @@ export class ClaudeExecutor implements NodeExecutor {
   }
 
   async *run(node: ResolvedNode, ctx: RunContext): AsyncIterable<NodeEvent> {
+    // SCARIFW-3628 (ADR 0059): the runner's code-tree check skips `__pycache__`,
+    // so Python run by the agent must not read one. As in the `command`
+    // executor, an empty directory of this node's own stands in for every
+    // `__pycache__`, set after the inherited environment so it cannot be
+    // overridden there, and removed when the node ends.
+    const pycacheDir = await mkdtemp(path.join(tmpdir(), "minifac-pycache-"));
+    try {
+      yield* this.runWithPycache(node, ctx, pycacheDir);
+    } finally {
+      await rm(pycacheDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  private async *runWithPycache(
+    node: ResolvedNode,
+    ctx: RunContext,
+    pycacheDir: string,
+  ): AsyncIterable<NodeEvent> {
     const parsed = WithSchema.safeParse(node.with ?? {});
     if (!parsed.success) {
       yield {
@@ -441,7 +462,10 @@ export class ClaudeExecutor implements NodeExecutor {
 
     let child: ChildProcess;
     try {
-      child = this.spawn(this.binary, cliArgs, { cwd: ctx.cwd });
+      child = this.spawn(this.binary, cliArgs, {
+        cwd: ctx.cwd,
+        env: { ...process.env, PYTHONPYCACHEPREFIX: pycacheDir, PYTHONDONTWRITEBYTECODE: "1" },
+      });
     } catch (err) {
       yield {
         kind: "status",

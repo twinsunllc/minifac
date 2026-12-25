@@ -80,7 +80,8 @@ code_tree_changed: factory skills/x/scripts/gate.sh: recorded file of 20 bytes, 
 
 A symlink is compared as a symlink, so one that is retargeted, or that replaces a
 file, is a difference whatever it points at. `.git` and `__pycache__` directories
-are skipped; the `command` [[Executor]] keeps Python from reading the second.
+are skipped; the `command` and `claude` [[Executor]]s keep Python from reading
+the second.
 `minifac run` and `minifac serve` pass no `codeTrees`: their project is the
 repository the run is changing. What the check does not cover is listed in
 [[0058-Code-Tree-Digests-Before-Command-Nodes]].

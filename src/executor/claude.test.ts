@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { existsSync, readdirSync } from "node:fs";
 import { Readable, Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import {
@@ -728,8 +729,17 @@ describe("ClaudeExecutor with github_credential (SCARIFW-3614)", () => {
       expect(plain.events.at(-1)).toMatchObject({ kind: "status", status: "succeeded" });
       expect(keyed.events.at(-1)).toMatchObject({ kind: "status", status: "succeeded" });
       expect(keyed.calls).toHaveLength(1);
-      expect(keyed.calls[0]).toEqual(plain.calls[0]);
-      expect(keyed.calls[0]?.opts).toEqual({ cwd: "/tmp" });
+      // Each dispatch has its own pycache prefix (SCARIFW-3628); all else is equal.
+      const { opts: keyedOpts, ...keyedRest } = keyed.calls[0] ?? {};
+      const { opts: plainOpts, ...plainRest } = plain.calls[0] ?? {};
+      expect(keyedRest).toEqual(plainRest);
+      const { env: keyedEnv, ...keyedSpawn } = keyedOpts as { env: NodeJS.ProcessEnv };
+      const { env: plainEnv } = plainOpts as { env: NodeJS.ProcessEnv };
+      expect(keyedSpawn).toEqual({ cwd: "/tmp" });
+      expect({ ...keyedEnv, PYTHONPYCACHEPREFIX: "" }).toEqual({
+        ...plainEnv,
+        PYTHONPYCACHEPREFIX: "",
+      });
       expect(keyed.calls[0]?.args.join(" ")).not.toContain("github");
     },
   );
@@ -1182,5 +1192,50 @@ describe("ClaudeExecutor outcome: error vs failure (ADR 0052)", () => {
       meta: { reason: "invalid_with" },
       outcome: "error",
     });
+  });
+});
+
+describe("ClaudeExecutor Python bytecode (SCARIFW-3628)", () => {
+  it("gives the child a fresh, empty pycache prefix the inherited env cannot override, and removes it", async () => {
+    const saved = {
+      prefix: process.env.PYTHONPYCACHEPREFIX,
+      dont: process.env.PYTHONDONTWRITEBYTECODE,
+    };
+    process.env.PYTHONPYCACHEPREFIX = "/planted";
+    process.env.PYTHONDONTWRITEBYTECODE = "";
+    const seen: Array<{ env: NodeJS.ProcessEnv; entries: string[] }> = [];
+    try {
+      const executor = new ClaudeExecutor({
+        spawn: (_bin, _args, opts) => {
+          const prefix = String(opts.env.PYTHONPYCACHEPREFIX);
+          seen.push({ env: opts.env, entries: readdirSync(prefix) });
+          const c = makeFakeChild();
+          setImmediate(() => {
+            c.emitOutput(resultEventLine("done\nMINIFAC_STATUS: succeeded"));
+            c.finish(0);
+          });
+          return c as unknown as ReturnType<typeof import("node:child_process").spawn>;
+        },
+      });
+      await collect(executor, makeNode(), makeCtx());
+      await collect(executor, makeNode(), makeCtx());
+    } finally {
+      for (const [name, value] of [
+        ["PYTHONPYCACHEPREFIX", saved.prefix],
+        ["PYTHONDONTWRITEBYTECODE", saved.dont],
+      ] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+    expect(seen).toHaveLength(2);
+    const [first, second] = seen.map((s) => s.env.PYTHONPYCACHEPREFIX);
+    for (const { env, entries } of seen) {
+      expect(env.PYTHONPYCACHEPREFIX).toMatch(/minifac-pycache-/);
+      expect(env.PYTHONDONTWRITEBYTECODE).toBe("1");
+      expect(entries).toEqual([]);
+      expect(existsSync(String(env.PYTHONPYCACHEPREFIX))).toBe(false);
+    }
+    expect(first).not.toBe(second);
   });
 });

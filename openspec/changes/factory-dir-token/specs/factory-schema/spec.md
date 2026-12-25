@@ -6,7 +6,8 @@ After steps are inlined, the loader SHALL emit a `cwd_factory_path` load warning
 for each node, field and match where a node names a path segment
 `<name>-factory` relative to the run's cwd: at the start of the text or after
 whitespace, a quote, a backtick or one of `=(:,;|&<>`, optionally after `./`,
-`../` or `{{ run.cwd }}/`, and followed by `/` or the end of the text. The fields
+`../`, or the run's cwd spelled `{{ run.cwd }}`, `$PWD`, `${PWD}` or `$(pwd)`
+(bare or in double quotes) and a `/`, and followed by `/` or the end of the text. The fields
 scanned SHALL be the node's `cwd`, every string value of its `with`, each
 command's `run` and `cwd`, and each of its step inputs, defaults included.
 
@@ -25,6 +26,13 @@ factory.yaml`) or named before whitespace or a shell separator rather than `/`
 - **WHEN** a node's command runs `python cudrc-factory/bin/gate.py`
 - **THEN** the factory loads with a `cwd_factory_path` warning naming that node,
   `with.commands[0].run` and `cudrc-factory`
+
+#### Scenario: A gate names the clone through the shell's cwd
+
+- **WHEN** a node's command runs `sh "$PWD"/cudrc-factory/gates/x.sh`,
+  `$(pwd)/cudrc-factory/...`, `${PWD}/cudrc-factory/...` or
+  `"{{ run.cwd }}"/cudrc-factory/...`
+- **THEN** the warning names that node, the field and the match, prefix included
 
 #### Scenario: A step input defaults to the clone
 

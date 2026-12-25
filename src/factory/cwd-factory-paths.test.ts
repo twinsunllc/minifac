@@ -18,6 +18,12 @@ describe("cwdFactoryPathsIn", () => {
     ['FACTORY="cudrc-factory/bin"', ["cudrc-factory"]],
     ["Read `cudrc-factory/steps/checks-gate.yaml`.", ["cudrc-factory"]],
     ["a.sh; cudrc-factory/x && cudrc-factory/y", ["cudrc-factory"]],
+    // SCARIFW-3628 (L2): the run's cwd spelled by the shell.
+    ["python $PWD/cudrc-factory/bin/gate.py", ["$PWD/cudrc-factory"]],
+    ["sh $(pwd)/cudrc-factory/gates/x.sh", ["$(pwd)/cudrc-factory"]],
+    ["sh ${PWD}/cudrc-factory/gates/x.sh", ["${PWD}/cudrc-factory"]],
+    ['sh "$PWD"/cudrc-factory/gates/x.sh', ['"$PWD"/cudrc-factory']],
+    ['sh "{{ run.cwd }}"/wingbuddies-factory/gates/x.sh', ['"{{ run.cwd }}"/wingbuddies-factory']],
   ])("finds %j", (text, expected) => {
     expect(cwdFactoryPathsIn(text)).toEqual(expected);
   });
@@ -27,6 +33,7 @@ describe("cwdFactoryPathsIn", () => {
     'sh "$MINIFAC_FACTORY_DIR/gates/x.sh"',
     "/workspace/.factories/abc-wf/bin/x",
     "/home/u/cudrc-factory/bin/gate.py",
+    "sh $HOME/cudrc-factory/bin/gate.py",
     ".claude/skills/x/scripts/y.sh",
     ".claude/skills/cudrc-factory/scripts/y.sh",
     "the factory/ directory",

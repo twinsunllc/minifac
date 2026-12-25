@@ -19,6 +19,9 @@
 - [x] 3.1 `src/factory/cwd-factory-paths.ts`, `src/factory/loader.ts`,
       `src/index.ts`: `cwd_factory_path`
 
+- [x] 3.2 `src/factory/cwd-factory-paths.ts`: also `$PWD/`, `${PWD}/`,
+      `$(pwd)/` and `"{{ run.cwd }}"/`
+
 ## 4. Tests and docs
 
 - [x] 4.1 `src/runner/run.factory-dir.test.ts`, `src/runner/substitute.test.ts`,
@@ -26,3 +29,11 @@
       `src/factory/cwd-factory-paths.test.ts`
 - [x] 4.2 ADR 0059, `docs/concepts/Runner.md`, `docs/concepts/Factory.md`,
       `docs/concepts/Step.md`, `docs/concepts/Executor.md`, `CHANGELOG.md`
+
+## 5. Claude nodes' Python bytecode
+
+- [x] 5.1 `src/executor/claude.ts`: an empty `PYTHONPYCACHEPREFIX` per node and
+      `PYTHONDONTWRITEBYTECODE=1`, set after the inherited environment
+- [x] 5.2 `src/executor/claude.test.ts`, `src/runner/code-tree-tamper.e2e.test.ts`
+      (planted bytecode under a command gate and a claude gate, with contrasts)
+- [x] 5.3 ADR 0058 and 0059, `docs/concepts/Executor.md`, `docs/concepts/Runner.md`

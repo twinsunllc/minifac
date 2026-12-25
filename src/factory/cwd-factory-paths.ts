@@ -4,13 +4,14 @@ import type { Factory, FactoryNode } from "./schema.js";
 /**
  * SCARIFW-3628: a path segment `<name>-factory` that is relative to the run's
  * cwd. It starts a word (the start of the text, or after whitespace, a quote,
- * a backtick or one of `=(:,;|&<>`), optionally after `./`, `../` or
- * `{{ run.cwd }}/`, and ends at a `/` or at the end of the text. An absolute
+ * a backtick or one of `=(:,;|&<>`), optionally after `./`, `../`, or the
+ * run's cwd as `{{ run.cwd }}`, `$PWD`, `${PWD}` or `$(pwd)` (bare or in double
+ * quotes) and a `/`, and ends at a `/` or at the end of the text. An absolute
  * path (`/x/y-factory/`), a path under `.claude/skills/` and one under
  * `{{ run.factory_dir }}` do not start a word there, so they do not match.
  */
 const CWD_FACTORY_PATH_RE =
-  /(?<![^\s"'`=(:,;|&<>])(?:\{\{\s*run\.cwd\s*\}\}\/|(?:\.\.?\/)+)?[A-Za-z0-9][A-Za-z0-9_.-]*-factory(?=\/|$)/g;
+  /(?<![^\s"'`=(:,;|&<>])(?:"?(?:\{\{\s*run\.cwd\s*\}\}|\$PWD|\$\{PWD\}|\$\(pwd\))"?\/|(?:\.\.?\/)+)?[A-Za-z0-9][A-Za-z0-9_.-]*-factory(?=\/|$)/g;
 
 /** One cwd-relative `<name>-factory` path found in a node's text. */
 export interface CwdFactoryPath {

@@ -50,10 +50,21 @@ Two gaps remained (SCARIFW-3628, a follow-up of SCARIFW-3612 and SCARIFW-3623):
   directory as a code tree, so what a step reads through the token is compared
   before every node; minifac does not add it on the embedder's behalf, as it adds
   nothing to `codeTrees` but the library.
+- **A `claude` node's Python ignores `__pycache__`.** The check skips
+  `__pycache__` (0058), and Python runs a `.pyc` whose recorded mtime and size
+  match its source. Before this, only the `command` executor kept Python from
+  reading one; an agent node's Python, and a script a `claude` gate ran, read
+  bytecode an earlier node had planted beside a pinned module, and every tree
+  still matched. The `claude` executor now spawns each node with
+  `PYTHONPYCACHEPREFIX`, an empty temporary directory of that node's own,
+  removed when the node ends, and `PYTHONDONTWRITEBYTECODE=1`, both set after
+  the inherited environment so it cannot override them. An embedder that runs
+  `claude` nodes with an executor of its own (Scarif's worker) must do the same.
 - **`cwd_factory_path` load warning.** The loader warns on a node that names
   `<name>-factory` relative to the run's cwd (bare, after `./` or `../`, or after
-  `{{ run.cwd }}/`) in its `cwd`, a `with` string, a command's `run` or `cwd`, or
-  a step input. It is a warning, never an error, and `strictBudgets` does not
+  the run's cwd spelled `{{ run.cwd }}`, `$PWD`, `${PWD}` or `$(pwd)`, bare or in
+  double quotes, and a `/`) in its `cwd`, a `with` string, a command's `run` or
+  `cwd`, or a step input. It is a warning, never an error, and `strictBudgets` does not
   promote it: existing factories keep loading while their owners move.
 
 ## Consequences
@@ -72,6 +83,10 @@ Two gaps remained (SCARIFW-3628, a follow-up of SCARIFW-3612 and SCARIFW-3623):
   gates/check.sh`, `--factory-dir cudrc-factory --strict`). What guards the gate then is that
   the clone is not trusted: a gate that reads the pinned checkout is checked, and
   one that reads the clone is reading code the run could change.
+- The bytecode isolation holds for Python the agent starts as usual. Python
+  started with `-I` or `-E` ignores both variables, and an agent can unset them
+  in its own shell; a gate agent that does either reads whatever `__pycache__`
+  holds. This is the limit 0058 lists for commands, now for `claude` nodes too.
 - A `claude` gate reads the pinned checkout because its prompt says to. The
   runner cannot stop an agent that reads the clone instead; it guarantees that
   the pinned checkout is what the run started with.
