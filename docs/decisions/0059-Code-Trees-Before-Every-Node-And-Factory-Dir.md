@@ -41,6 +41,10 @@ Two gaps remained (SCARIFW-3628, a follow-up of SCARIFW-3612 and SCARIFW-3623):
   carries `MINIFAC_FACTORY_DIR`, the same path or the empty string. With no
   `factoryDir` the token fails the node that binds it, as `run.base_sha` does: an
   empty string would turn `{{ run.factory_dir }}/gates/x` into `/gates/x`. A
+  node-level `cwd` is substituted with the prompt and commands, before the
+  executor is dispatched, so a token there fails the node and the run finalizes
+  as failed; before this ADR a `cwd` binding `run.base_sha` on a run without one
+  made `runFactory` reject instead. A
   relative `factoryDir` makes `runFactory` throw, since it would resolve against
   whatever cwd a node has. An embedder that names `factoryDir` names the same
   directory as a code tree, so what a step reads through the token is compared
@@ -63,7 +67,9 @@ Two gaps remained (SCARIFW-3628, a follow-up of SCARIFW-3612 and SCARIFW-3623):
 - `minifac run` and `minifac serve` pass no `factoryDir`. A factory there that
   binds the token fails at that node rather than reading a guessed path.
 - The warning matches path text. A step that finds the clone another way (a
-  `find . -name factory.yaml`) is not reported. What guards the gate then is that
+  `find . -name factory.yaml`) is not reported, and neither is a name followed by
+  whitespace or a shell separator rather than `/` (`cd cudrc-factory && sh
+  gates/check.sh`, `--factory-dir cudrc-factory --strict`). What guards the gate then is that
   the clone is not trusted: a gate that reads the pinned checkout is checked, and
   one that reads the clone is reading code the run could change.
 - A `claude` gate reads the pinned checkout because its prompt says to. The

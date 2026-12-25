@@ -89,7 +89,7 @@ A caller that names the factory's checkout as a code tree can also pass it as
 `factoryDir`. Steps then reach it as `{{ run.factory_dir }}` (and commands as
 `MINIFAC_FACTORY_DIR`), so a gate reads its scripts from the checked tree rather
 than from a copy under the run's cwd. Without `factoryDir` the token fails the
-node that binds it.
+node that binds it, in its `with:` or its `cwd`, and the run ends `failed`.
 
 ## Cross-node session resume
 

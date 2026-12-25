@@ -728,6 +728,7 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
       // the runner-set variables (SCARIFW-3607), keyed by command id, handed
       // to the executor through the RunContext.
       let commandEnv: Record<string, Record<string, string>> | undefined;
+      let nodeCwd = "";
       let substitutionFailed = false;
       try {
         // ADR 0057: every output the executor is about to be handed, not only
@@ -764,6 +765,10 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
             resolvedNode = { ...resolvedNode, with: nextWith };
           }
         }
+        // Inside the try (SCARIFW-3628): a `cwd` binding `{{ run.factory_dir }}`
+        // or `{{ run.base_sha }}` on a run without one fails this node, as the
+        // same token in the prompt does, rather than rejecting runFactory.
+        nodeCwd = resolveCwd(node.cwd, inputsMap, outputsDir, dispatchSubs);
       } catch (err) {
         if (err instanceof TemplateSubstitutionError || err instanceof CodeTreeChangedError) {
           // Surface the error and fail the run cleanly.
@@ -899,7 +904,7 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
         priorResults: snapshot,
         nodeId,
         iteration,
-        cwd: resolveCwd(node.cwd, inputsMap, outputsDir, dispatchSubs),
+        cwd: nodeCwd,
         outputsDir,
         mcpConfigPath,
         ...(resumeSessionId !== undefined ? { resumeSessionId } : {}),

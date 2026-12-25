@@ -4,6 +4,9 @@
       `run.factory_dir` in the run scope, `MINIFAC_FACTORY_DIR` in every command's
       env
 - [x] 1.2 `src/runner/substitute.ts`: `run.factory_dir`, failing closed when absent
+- [x] 1.3 `src/runner/run.ts`: substitute a node's `cwd` inside the try that
+      fails the node on a `TemplateSubstitutionError`, so a `cwd` token without
+      its value fails the node and finalizes the run
 
 ## 2. Code trees before every dispatch
 

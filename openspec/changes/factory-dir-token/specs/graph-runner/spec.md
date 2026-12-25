@@ -11,8 +11,11 @@ The runner SHALL resolve `{{ run.factory_dir }}` to `factoryDir` wherever it
 resolves `{{ run.base_sha }}`: a node's prompt, `base`, `cwd`, each command's
 `run` (as an environment variable, never spliced into the shell text) and `cwd`,
 and a step input's value. When the run has no `factoryDir` it SHALL fail the node
-whose `with:` binds the token, with a reason that names `run.factory_dir`, and
-SHALL NOT substitute the empty string or the token itself.
+whose `with:` or `cwd` binds the token, with a reason that names
+`run.factory_dir`, and SHALL NOT substitute the empty string or the token itself.
+A node failed this way SHALL be recorded as failed and the run SHALL end failed
+and be finalized; `runFactory` SHALL NOT reject. The same SHALL hold for a node
+`cwd` that binds `{{ run.base_sha }}` on a run without a base commit.
 
 The runner SHALL set `MINIFAC_FACTORY_DIR` in the environment of every command of
 an `executor: command` node, whether or not the command uses a token: the
@@ -40,6 +43,14 @@ The runner SHALL NOT persist `factoryDir`; a caller resuming a run passes it aga
 - **THEN** the node fails with a reason naming `run.factory_dir` and its command
   does not run, and a command that binds no token sees `MINIFAC_FACTORY_DIR`
   empty
+
+#### Scenario: A node cwd binds the token on a run without it
+
+- **WHEN** a node's `cwd` is `{{ run.factory_dir }}` (or `{{ run.base_sha }}`)
+  in a run without that value, with a run store
+- **THEN** `runFactory` resolves with status `failed`, the node's row is failed
+  with outcome `error`, the run's row is finalized as failed, and the node's
+  command does not run
 
 #### Scenario: A relative factory directory
 

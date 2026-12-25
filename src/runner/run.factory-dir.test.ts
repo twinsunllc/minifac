@@ -10,6 +10,7 @@ import { CommandExecutor } from "../executor/command.js";
 import { ExecutorRegistry } from "../executor/registry.js";
 import type { EmittedEvent, NodeExecutor } from "../executor/types.js";
 import { loadFactory } from "../factory/loader.js";
+import { SqliteRunStore } from "../storage/sqlite.js";
 import { runFactory } from "./run.js";
 
 let base: string;
@@ -107,6 +108,67 @@ describe("run.factory_dir and MINIFAC_FACTORY_DIR", () => {
       expect(result.status).toBe("failed");
       expect(result.events).toContain("run.factory_dir: this run has no factory directory");
       await expect(readOut("out")).rejects.toThrow(/ENOENT/);
+    });
+  });
+
+  // A node-level `cwd` is substituted too. Without the value its token names,
+  // the node fails and the run finalizes; runFactory does not reject and leave
+  // the node row started and the run row open.
+  describe.each([
+    [
+      "run.factory_dir",
+      "{{ run.factory_dir }}",
+      "run.factory_dir: this run has no factory directory",
+    ],
+    ["run.base_sha", "{{ run.base_sha }}", "run.base_sha: this run has no recorded base commit"],
+  ])("a node cwd that binds %s on a run without it", (_label, cwd, message) => {
+    it("fails the node and finalizes the run", async () => {
+      const fac = path.join(repo, "cwd.yaml");
+      await writeFile(
+        fac,
+        `name: factory-dir-cwd
+nodes:
+  gate:
+    executor: command
+    terminal: true
+    cwd: ${JSON.stringify(cwd)}
+    with:
+      commands:
+        - { id: gate, run: "printf ran > ${repo}/out" }
+`,
+        "utf8",
+      );
+      const registry = new ExecutorRegistry();
+      registry.register(new CommandExecutor({ killGraceMs: 200 }));
+      const store = SqliteRunStore.open(path.join(base, "runs.db"));
+      try {
+        const events: EmittedEvent[] = [];
+        const result = await runFactory(await loadFactory(fac, repo), {
+          registry,
+          runId: "factory-dir-cwd",
+          runCwd: repo,
+          store,
+          onEvent: (e) => events.push(e),
+        });
+        expect(result).toMatchObject({
+          status: "failed",
+          reason: "node_failed",
+          proximateNodeId: "gate",
+        });
+        expect(JSON.stringify(events)).toContain(`template substitution error: ${message}`);
+        await expect(readOut("out")).rejects.toThrow(/ENOENT/);
+        expect(await store.getNodeExecutions("factory-dir-cwd")).toEqual([
+          expect.objectContaining({ nodeId: "gate", status: "failed", outcome: "error" }),
+        ]);
+        expect(await store.getRun("factory-dir-cwd")).toMatchObject({
+          status: "failed",
+          reason: "node_failed",
+          proximateNodeId: "gate",
+          endedAt: expect.any(Number),
+        });
+      } finally {
+        await store.close();
+      }
     });
   });
 

@@ -67,6 +67,15 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
   graph whose node writes into a checked tree now fails at its next node of any
   kind, where it used to fail only at its next `command` node.
 
+### Fixed
+
+- **A token in a node's `cwd` fails the node instead of rejecting the run**
+  (SCARIFW-3628). A node `cwd` binding `{{ run.base_sha }}` (or the new
+  `{{ run.factory_dir }}`) on a run without that value made `runFactory` reject,
+  leaving the node's row running and the run's row unfinalized. The `cwd` is now
+  substituted with the prompt and commands, so the node fails with
+  `template substitution error:` and the run ends `failed` and is finalized.
+
 ## [0.7.0] — 2026-12-24
 
 ### Added

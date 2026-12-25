@@ -16,6 +16,10 @@ field and the match, and its message SHALL tell the author to read the factory
 through `{{ run.factory_dir }}` or `.claude/skills`. It SHALL NOT fail the load,
 and `strictBudgets` SHALL NOT promote it.
 
+The match is on path text only. A clone found another way (`find . -name
+factory.yaml`) or named before whitespace or a shell separator rather than `/`
+(`cd cudrc-factory && sh gates/check.sh`) is not reported.
+
 #### Scenario: A gate reads the clone under cwd
 
 - **WHEN** a node's command runs `python cudrc-factory/bin/gate.py`
