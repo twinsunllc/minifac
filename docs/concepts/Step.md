@@ -137,7 +137,10 @@ outputs]]). [[0054-Step-Output-Schema]] records the rules.
   `body`, `factory`, etc.). Valid in both step and factory
   contexts; flows through via the factory's input mapping.
 - `{{ run.* }}` — fields from the [[Run]] (e.g. `run.cwd` for the
-  [[Worktree]] path).
+  [[Worktree]] path, `run.factory_dir` for the factory's pinned checkout).
+  A gate step reads the factory's scripts as
+  `{{ run.factory_dir }}/gates/check.sh`, or through `.claude/skills`, never
+  from `<name>-factory/` under the cwd ([[Factory]] lists the `run.*` fields).
 
 ## Bundled built-ins
 

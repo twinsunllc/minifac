@@ -8,6 +8,10 @@ tags: [decision]
 
 # 0058: Check the code a command node runs by digest, not by making it read-only
 
+> Amended by [[0059-Code-Trees-Before-Every-Node-And-Factory-Dir]] (SCARIFW-3628):
+> the comparison below runs before every dispatch, whatever the node's executor,
+> not only before `command` nodes. Everything else here stands.
+
 ## Context
 
 A `command` node ([[0051-Command-Executor]]) runs with whatever credentials its
@@ -100,3 +104,4 @@ with `code_tree_changed: <label> <path>: recorded <what>, found <what>`.
 - [[Executor]]
 - [[0051-Command-Executor]]
 - [[0057-Output-Digests-Over-Read-Only-Outputs]]
+- [[0059-Code-Trees-Before-Every-Node-And-Factory-Dir]]

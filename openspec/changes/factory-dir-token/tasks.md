@@ -1,0 +1,25 @@
+## 1. Token
+
+- [x] 1.1 `src/runner/run.ts`: `RunOptions.factoryDir`, refused when relative,
+      `run.factory_dir` in the run scope, `MINIFAC_FACTORY_DIR` in every command's
+      env
+- [x] 1.2 `src/runner/substitute.ts`: `run.factory_dir`, failing closed when absent
+
+## 2. Code trees before every dispatch
+
+- [x] 2.1 `src/runner/run.ts`: compare the trees before every dispatch, not only
+      `command` ones
+- [x] 2.2 Amend `code-tree-digests`' graph-runner delta in place
+
+## 3. Warning
+
+- [x] 3.1 `src/factory/cwd-factory-paths.ts`, `src/factory/loader.ts`,
+      `src/index.ts`: `cwd_factory_path`
+
+## 4. Tests and docs
+
+- [x] 4.1 `src/runner/run.factory-dir.test.ts`, `src/runner/substitute.test.ts`,
+      `src/runner/code-tree-tamper.e2e.test.ts`,
+      `src/factory/cwd-factory-paths.test.ts`
+- [x] 4.2 ADR 0059, `docs/concepts/Runner.md`, `docs/concepts/Factory.md`,
+      `docs/concepts/Step.md`, `docs/concepts/Executor.md`, `CHANGELOG.md`

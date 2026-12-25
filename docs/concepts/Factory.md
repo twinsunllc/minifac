@@ -127,6 +127,23 @@ Recognized namespaces:
     before any node ran (`RunOptions.runBaseSha`). Unlike the other
     `run.*` fields it fails the node that binds it when the run has no
     recorded base. The `minifac` CLI records none today.
+  - `run.factory_dir` — the absolute path of the factory's pinned checkout
+    the caller materialized (`RunOptions.factoryDir`), also in every
+    command's env as `MINIFAC_FACTORY_DIR`. Like `run.base_sha` it fails
+    the node that binds it when the caller named none; the `minifac` CLI
+    names none today. A gate reads its scripts through it, never through a
+    clone of the factory repository under `run.cwd`, which the run can
+    write ([[0059-Code-Trees-Before-Every-Node-And-Factory-Dir]]); the loader
+    warns (`cwd_factory_path`) on a node that names `<name>-factory/`
+    relative to the cwd. For example:
+
+    ```yaml
+    checks_gate:
+      executor: command
+      with:
+        commands:
+          - { id: gate, run: "sh {{ run.factory_dir }}/gates/check.sh" }
+    ```
 - `priorResults.<node-id>.outputs.<key>[:read]` — sourced from the
   latest iteration of `<node-id>`'s [[Outputs]]. The no-suffix form
   substitutes the absolute filesystem path; the `:read` suffix inlines

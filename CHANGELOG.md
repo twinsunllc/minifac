@@ -13,6 +13,20 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
 
 ### Added
 
+- **`{{ run.factory_dir }}`: a step can name the pinned factory checkout**
+  (SCARIFW-3628, ADR 0059). `runFactory` takes `factoryDir`, the absolute path of
+  the factory's checkout the embedder materialized. The token resolves to it in a
+  prompt, `base`, `cwd`, a command's `run` (as an env variable) and a step input,
+  and every command's env carries `MINIFAC_FACTORY_DIR`. Without `factoryDir` the
+  token fails the node that binds it, as `run.base_sha` does, and a relative
+  `factoryDir` makes `runFactory` throw. A factory that isn't a target has no
+  checkout under cwd; read it through the factory token or .claude/skills.
+- **`cwd_factory_path` load warning** (SCARIFW-3628). The loader warns on a node
+  whose `cwd`, `with` strings, command `run`/`cwd` or step inputs name
+  `<name>-factory` relative to the run's cwd (bare, `./`, `../` or
+  `{{ run.cwd }}/`): that clone is writable by the run and is not the pinned
+  checkout. A warning only; `strictBudgets` does not promote it.
+
 - **A finished node's outputs are tamper-evident** (SCARIFW-3610, ADR 0057). The
   runner records a SHA-256 of every declared output when its node ends (the
   outputs index's new `sha256`, kept in runs.db by schema v7), and checks the
@@ -43,6 +57,15 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
   naming an empty directory of its own, removed when the command ends, so
   bytecode another node left beside a module is not what runs. Both replace a
   value inherited from the environment.
+
+### Changed
+
+- **The code-tree check runs before every node, not only `command` nodes**
+  (SCARIFW-3628, ADR 0059 amending ADR 0058). A `claude` gate reads, and may run,
+  the factory's scripts, so a changed `codeTrees` entry now fails the next node
+  of any executor with `code_tree_changed:` before its executor is called. A
+  graph whose node writes into a checked tree now fails at its next node of any
+  kind, where it used to fail only at its next `command` node.
 
 ## [0.7.0] — 2026-12-24
 
