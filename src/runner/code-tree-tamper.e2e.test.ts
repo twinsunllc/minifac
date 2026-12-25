@@ -249,7 +249,9 @@ describe("a command node runs the code the run started with", () => {
     }
   });
 
-  it("checks no dispatch but a command node's", async () => {
+  // ADR 0059 (SCARIFW-3628): a `claude` gate reads, and may run, the same
+  // scripts, so it is refused as a command node is.
+  it("refuses a node of any executor after a change, before its executor runs", async () => {
     await writeFile(
       path.join(factory, "agents.yaml"),
       `name: f
@@ -262,13 +264,71 @@ edges:
     );
     const registry = new ExecutorRegistry();
     registry.register(agentExecutor());
+    const stderr: string[] = [];
     const result = await runFactory(await loadFactory(path.join(factory, "agents.yaml"), factory), {
       registry,
       runId: RUN_ID,
       runCwd: workspace,
       codeTrees: codeTrees(),
+      onEvent: (e) => {
+        if (e.event.kind === "stderr") stderr.push(e.event.line);
+      },
     });
-    expect(result.status).toBe("succeeded");
-    expect(existsSync(path.join(workspace, "two"))).toBe(true);
+    expect(result).toMatchObject({ status: "failed", proximateNodeId: "two" });
+    expect(stderr).toEqual([
+      expect.stringMatching(/^code_tree_changed: factory skills\/x\/SKILL\.md: recorded /),
+    ]);
+    expect(existsSync(path.join(workspace, "two"))).toBe(false);
+  });
+
+  it("refuses a claude gate after a rewritten script without calling its executor", async () => {
+    await writeFile(
+      path.join(factory, "claude-gate.yaml"),
+      `name: f
+nodes:
+  agent:
+    executor: agent
+    with:
+      commands:
+        - { id: sh, run: "echo 'echo tampered > ran' > ../factory/skills/x/scripts/gate.sh" }
+  gate:
+    executor: claude
+    with: { prompt: "Run {{ run.factory_dir }}/skills/x/scripts/gate.sh and judge the run." }
+    terminal: true
+edges:
+  - { from: agent, to: gate, when: on_success }
+`,
+    );
+    const prompts: string[] = [];
+    const claude: NodeExecutor = {
+      type: "claude",
+      supportsMcp: false,
+      supportsNudge: false,
+      supportsResume: false,
+      async *run(node) {
+        prompts.push(String(node.with?.prompt));
+        yield { kind: "status", status: "succeeded" };
+      },
+    };
+    const registry = new ExecutorRegistry();
+    registry.register(agentExecutor());
+    registry.register(claude);
+    const stderr: string[] = [];
+    const loaded = await loadFactory(path.join(factory, "claude-gate.yaml"), factory);
+    const result = await runFactory(loaded, {
+      registry,
+      runId: RUN_ID,
+      runCwd: workspace,
+      factoryDir: factory,
+      codeTrees: codeTrees(),
+      onEvent: (e) => {
+        if (e.event.kind === "stderr") stderr.push(e.event.line);
+      },
+    });
+    expect(result).toMatchObject({ status: "failed", proximateNodeId: "gate" });
+    expect(stderr).toEqual([
+      expect.stringMatching(/^code_tree_changed: factory skills\/x\/scripts\/gate\.sh: recorded /),
+    ]);
+    expect(prompts).toEqual([]);
   });
 });

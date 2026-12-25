@@ -1,6 +1,7 @@
 export {
   loadFactory,
   formatFactoryLoadWarning,
+  type CwdFactoryPathWarning,
   type FactoryLoadWarning,
   type TerminalRoutesWarning,
   type UncoveredCycleWarning,

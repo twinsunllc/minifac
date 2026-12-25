@@ -61,7 +61,10 @@ iff every command met its `expect`. Full rules: [[0051-Command-Executor]].
 Every command's environment carries `MINIFAC_BASE_SHA`, the commit
 `{{ run.base_sha }}` resolves to or the empty string when the run recorded
 none, and `GIT_NO_REPLACE_OBJECTS=1`, so git ignores `refs/replace/*`
-(SCARIFW-3607). Both replace a value inherited from the environment.
+(SCARIFW-3607). It also carries `MINIFAC_FACTORY_DIR`, the pinned factory
+checkout `{{ run.factory_dir }}` resolves to, or the empty string when the
+embedder named none (SCARIFW-3628). All three replace a value inherited from
+the environment.
 
 It also carries `PYTHONDONTWRITEBYTECODE=1` and a `PYTHONPYCACHEPREFIX` naming an
 empty temporary directory made for that command and removed when it ends. Python
