@@ -109,8 +109,8 @@ export interface RunContext {
   /** Per-command environment for the `command` executor, keyed by command
    * id: the `MINIFAC_TOKEN_<n>` values the runner's shell-safe substitution
    * of that command's `run` refers to (ADR 0051), plus `MINIFAC_BASE_SHA` and
-   * `GIT_NO_REPLACE_OBJECTS` (SCARIFW-3607). Absent for every other
-   * executor. */
+   * `GIT_NO_REPLACE_OBJECTS` (SCARIFW-3607) and `MINIFAC_FACTORY_DIR`
+   * (SCARIFW-3628). Absent for every other executor. */
   commandEnv?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /** The run's cancellation signal (`RunOptions.abortSignal`), when it has
    * one. The runner itself checks it only between events; an executor that

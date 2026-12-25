@@ -8,6 +8,7 @@ import {
   loadProjectLayout,
 } from "../library/library.js";
 import { inlineStepIntoNode } from "../step/inline.js";
+import { findCwdFactoryPaths } from "./cwd-factory-paths.js";
 import { findEntryCycles, findUnbudgetedCycles, findUncoveredCycles } from "./cycles.js";
 import { resolveExtendsChain } from "./extends.js";
 import { FactoryLoadError } from "./loader-error.js";
@@ -41,8 +42,15 @@ export type LoadFactoryOptions = LibraryGitOptions & { strictBudgets?: boolean }
  * - `terminal_routes`: a `terminal: true` node that declares `routes:`. Its
  *   success ends the run, so its routes are only ever taken on a judged
  *   failure (ADR 0055).
+ * - `cwd_factory_path`: a node names `<name>-factory/` relative to the run's
+ *   cwd, which reaches a clone a node of the run can write rather than the
+ *   pinned factory checkout (SCARIFW-3628, ADR 0059). `strictBudgets` does not
+ *   promote it.
  */
-export type FactoryLoadWarning = UncoveredCycleWarning | TerminalRoutesWarning;
+export type FactoryLoadWarning =
+  | UncoveredCycleWarning
+  | TerminalRoutesWarning
+  | CwdFactoryPathWarning;
 
 export interface UncoveredCycleWarning {
   code: "uncovered_cycle";
@@ -66,6 +74,20 @@ export interface TerminalRoutesWarning {
   message: string;
 }
 
+export interface CwdFactoryPathWarning {
+  code: "cwd_factory_path";
+  /** Absolute path of the factory file that was loaded. */
+  sourcePath: string;
+  /** The node that names the path. */
+  node: string;
+  /** Where in the node: `cwd`, `with.<key>`, `with.commands[<i>].run`,
+   *  `with.commands[<i>].cwd` or `inputs.<key>`. */
+  field: string;
+  /** The matched path, e.g. `cudrc-factory` or `./setandco-factory`. */
+  match: string;
+  message: string;
+}
+
 /** The one-line form the CLI writes to stderr for a load warning. */
 export function formatFactoryLoadWarning(warning: FactoryLoadWarning): string {
   return `warning: ${warning.sourcePath}: ${warning.message}`;
@@ -83,7 +105,7 @@ export interface LoadedFactory {
   library?: LibraryPin;
   /**
    * Absolute path of the pinned library's materialized tree, when there is
-   * one. `runFactory` checks it before every `command` dispatch (ADR 0058).
+   * one. `runFactory` checks it before every dispatch (ADR 0058, ADR 0059).
    */
   libraryRoot?: string;
   /**
@@ -393,5 +415,13 @@ function validatePostSchema(factory: Factory, sourcePath: string): FactoryLoadWa
     node,
     message: `Node "${node}" is terminal and declares \`routes:\`: its success ends the run, so its routes are taken only on a judged failure.`,
   }));
-  return [...cycleWarnings, ...terminalRouteWarnings];
+  const cwdFactoryPathWarnings: FactoryLoadWarning[] = findCwdFactoryPaths(factory).map((p) => ({
+    code: "cwd_factory_path",
+    sourcePath,
+    node: p.node,
+    field: p.field,
+    match: p.match,
+    message: `Node "${p.node}" ${p.field} names \`${p.match}\` relative to the run's cwd: that is the factory repository's clone, which the run can write, not the pinned factory checkout. Read the factory through \`{{ run.factory_dir }}\` or \`.claude/skills\`.`,
+  }));
+  return [...cycleWarnings, ...terminalRouteWarnings, ...cwdFactoryPathWarnings];
 }

@@ -223,6 +223,30 @@ describe("substitute (Substitutions record)", () => {
     }
   });
 
+  it("substitutes {{ run.factory_dir }}, into a shell only as an env reference", () => {
+    const run = { factory_dir: "/w/.factories/s-wf" };
+    expect(substitute("{{ run.factory_dir }}/gates/check.sh", { run })).toBe(
+      "/w/.factories/s-wf/gates/check.sh",
+    );
+    const shell = substituteForShell("sh {{ run.factory_dir }}/gates/check.sh", { run });
+    expect(shell.text).toBe('sh "${MINIFAC_TOKEN_0}"/gates/check.sh');
+    expect(shell.env).toEqual({ MINIFAC_TOKEN_0: "/w/.factories/s-wf" });
+  });
+
+  it.each([
+    ["no other run field", {}],
+    ["a cwd in scope", { cwd: "/w/run" }],
+  ])("throws for {{ run.factory_dir }} when it is absent, with %s", (_label, run) => {
+    for (const render of [substitute, substituteForShell]) {
+      expect(() => render("sh {{ run.factory_dir }}/gates/check.sh", { run })).toThrow(
+        TemplateSubstitutionError,
+      );
+      expect(() => render("sh {{ run.factory_dir }}/gates/check.sh", { run })).toThrow(
+        /run\.factory_dir: this run has no factory directory/,
+      );
+    }
+  });
+
   it("leaves unknown run.* field verbatim even with both fields in scope", () => {
     expect(substitute("id={{ run.id }}", { run: { cwd: "/wt", base_branch: "main" } })).toBe(
       "id={{ run.id }}",

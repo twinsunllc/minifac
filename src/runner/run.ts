@@ -90,6 +90,16 @@ export interface RunOptions {
    * is empty. minifac does not persist it: a caller resuming a run passes the
    * value it recorded at the first start. */
   runBaseSha?: string;
+  /** Optional absolute path of the pinned factory checkout the embedder
+   * materialized: the factory's code at its pinned ref, not a clone under the
+   * run's cwd (SCARIFW-3628). A step reads its `gates/` and `bin/` there.
+   * Resolves `{{ run.factory_dir }}` and every command's `MINIFAC_FACTORY_DIR`.
+   * When absent the token fails the node that binds it and the variable is
+   * empty, as with `runBaseSha`; a relative path makes `runFactory` throw
+   * before anything runs. Pass the same directory as a `codeTrees` root, so
+   * what a step reads through the token is compared before every node.
+   * minifac does not persist it: a caller resuming a run passes it again. */
+  factoryDir?: string;
   /** Optional persistence backend. */
   store?: RunStore;
   /** Optional pre-generated run id. */
@@ -141,10 +151,11 @@ export interface RunOptions {
   /** Directories whose files a `command` node may execute and no node may
    * change: a factory's own checkout, the skills exposed from it. Recorded
    * before the first dispatch, a resumed run's included, with the pinned
-   * library's tree, and compared before every `command` dispatch; a difference
-   * fails that node before it starts. The project root is not added for the
-   * caller: from the CLI it is the repository the run is changing. See
-   * `docs/decisions/0058-Code-Tree-Digests-Before-Command-Nodes.md`. */
+   * library's tree, and compared before every dispatch, whatever the node's
+   * executor; a difference fails that node before it starts. The project root
+   * is not added for the caller: from the CLI it is the repository the run is
+   * changing. See `docs/decisions/0058-Code-Tree-Digests-Before-Command-Nodes.md`
+   * and `docs/decisions/0059-Code-Trees-Before-Every-Node-And-Factory-Dir.md`. */
   codeTrees?: readonly CodeTree[];
 }
 
@@ -215,6 +226,18 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
   if (runBaseBranch !== undefined) runScope.base_branch = runBaseBranch;
   const runBaseSha = options.runBaseSha;
   if (runBaseSha !== undefined && COMMIT_SHA_RE.test(runBaseSha)) runScope.base_sha = runBaseSha;
+  const factoryDir = options.factoryDir;
+  if (factoryDir !== undefined && factoryDir.length > 0) {
+    // SCARIFW-3628: a relative path would resolve against whatever cwd a
+    // command or an agent has, which is the agent-writable clone this token
+    // exists to keep gates away from.
+    if (!path.isAbsolute(factoryDir)) {
+      throw new Error(
+        `runFactory: factoryDir must be an absolute path, got ${JSON.stringify(factoryDir)}`,
+      );
+    }
+    runScope.factory_dir = factoryDir;
+  }
   // `{{ run.feedback }}` resolves for EVERY run, not only a resumed one: a
   // step that binds it must never hand the model the literal token, and a
   // run nobody answered has the empty answer. Set unconditionally so the
@@ -705,16 +728,19 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
       // the runner-set variables (SCARIFW-3607), keyed by command id, handed
       // to the executor through the RunContext.
       let commandEnv: Record<string, Record<string, string>> | undefined;
+      let nodeCwd = "";
       let substitutionFailed = false;
       try {
         // ADR 0057: every output the executor is about to be handed, not only
         // the ones a token names, because a prompt can send its agent to a
         // path in the prior-results preamble.
         verifyPriorOutputs(priorResults);
-        if (executorType === "command") {
-          const change = verifyCodeTrees(codeTrees);
-          if (change !== null) throw new CodeTreeChangedError(describeCodeTreeChange(change));
-        }
+        // ADR 0058, widened by ADR 0059 (SCARIFW-3628) from `command` nodes to
+        // every dispatch: a `claude` gate reads, and may run, the factory's
+        // scripts too, and a node that judges the run must not be handed
+        // scripts the run itself rewrote.
+        const change = verifyCodeTrees(codeTrees);
+        if (change !== null) throw new CodeTreeChangedError(describeCodeTreeChange(change));
         if ((nodeSubs.brief || nodeSubs.run || nodeSubs.inputs) && node.with) {
           const nextWith: Record<string, unknown> = { ...node.with };
           let changed = false;
@@ -739,6 +765,10 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
             resolvedNode = { ...resolvedNode, with: nextWith };
           }
         }
+        // Inside the try (SCARIFW-3628): a `cwd` binding `{{ run.factory_dir }}`
+        // or `{{ run.base_sha }}` on a run without one fails this node, as the
+        // same token in the prompt does, rather than rejecting runFactory.
+        nodeCwd = resolveCwd(node.cwd, inputsMap, outputsDir, dispatchSubs);
       } catch (err) {
         if (err instanceof TemplateSubstitutionError || err instanceof CodeTreeChangedError) {
           // Surface the error and fail the run cleanly.
@@ -874,7 +904,7 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
         priorResults: snapshot,
         nodeId,
         iteration,
-        cwd: resolveCwd(node.cwd, inputsMap, outputsDir, dispatchSubs),
+        cwd: nodeCwd,
         outputsDir,
         mcpConfigPath,
         ...(resumeSessionId !== undefined ? { resumeSessionId } : {}),
@@ -1686,10 +1716,11 @@ function extractReason(status: "succeeded" | "failed", meta: unknown): string | 
  * objects are passed on untouched for the same reason.
  *
  * Every command's env also carries `MINIFAC_BASE_SHA`, the run's recorded base
- * commit or the empty string, and `GIT_NO_REPLACE_OBJECTS=1`, so a
- * `refs/replace/*` object an earlier node made does not change what git reads
- * (SCARIFW-3607). The executor spreads this env over `process.env`, so an
- * inherited value of either name does not survive.
+ * commit or the empty string, `MINIFAC_FACTORY_DIR`, the pinned factory
+ * checkout or the empty string (SCARIFW-3628), and `GIT_NO_REPLACE_OBJECTS=1`,
+ * so a `refs/replace/*` object an earlier node made does not change what git
+ * reads (SCARIFW-3607). The executor spreads this env over `process.env`, so an
+ * inherited value of any of these names does not survive.
  */
 function renderCommandWith(
   withValue: Record<string, unknown>,
@@ -1700,7 +1731,11 @@ function renderCommandWith(
   env: Record<string, Record<string, string>>;
 } | null {
   if (!Array.isArray(withValue.commands)) return null;
-  const runnerEnv = { MINIFAC_BASE_SHA: subs.run?.base_sha ?? "", GIT_NO_REPLACE_OBJECTS: "1" };
+  const runnerEnv = {
+    MINIFAC_BASE_SHA: subs.run?.base_sha ?? "",
+    MINIFAC_FACTORY_DIR: subs.run?.factory_dir ?? "",
+    GIT_NO_REPLACE_OBJECTS: "1",
+  };
   const env: Record<string, Record<string, string>> = {};
   const commands = withValue.commands.map((entry: unknown) => {
     if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return entry;

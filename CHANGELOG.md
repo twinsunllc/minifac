@@ -13,6 +13,21 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
 
 ### Added
 
+- **`{{ run.factory_dir }}`: a step can name the pinned factory checkout**
+  (SCARIFW-3628, ADR 0059). `runFactory` takes `factoryDir`, the absolute path of
+  the factory's checkout the embedder materialized. The token resolves to it in a
+  prompt, `base`, `cwd`, a command's `run` (as an env variable) and a step input,
+  and every command's env carries `MINIFAC_FACTORY_DIR`. Without `factoryDir` the
+  token fails the node that binds it, as `run.base_sha` does, and a relative
+  `factoryDir` makes `runFactory` throw. A factory that isn't a target has no
+  checkout under cwd; read it through the factory token or .claude/skills.
+- **`cwd_factory_path` load warning** (SCARIFW-3628). The loader warns on a node
+  whose `cwd`, `with` strings, command `run`/`cwd` or step inputs name
+  `<name>-factory` relative to the run's cwd (bare, `./`, `../`, or
+  `{{ run.cwd }}/`, `$PWD/`, `${PWD}/` or `$(pwd)/`, bare or in double quotes):
+  that clone is writable by the run and is not the pinned
+  checkout. A warning only; `strictBudgets` does not promote it.
+
 - **A finished node's outputs are tamper-evident** (SCARIFW-3610, ADR 0057). The
   runner records a SHA-256 of every declared output when its node ends (the
   outputs index's new `sha256`, kept in runs.db by schema v7), and checks the
@@ -43,6 +58,33 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
   naming an empty directory of its own, removed when the command ends, so
   bytecode another node left beside a module is not what runs. Both replace a
   value inherited from the environment.
+
+- **A `claude` node's Python ignores `__pycache__`** (SCARIFW-3628, ADR 0059).
+  The `claude` executor spawns each node with `PYTHONDONTWRITEBYTECODE=1` and a
+  `PYTHONPYCACHEPREFIX` naming an empty directory of that node's own, removed
+  when the node ends, both set after the inherited environment. Before, an
+  earlier node could plant bytecode stamped with a checked module's mtime and
+  size in its `__pycache__`, which the code-tree check skips, and a `claude`
+  gate's Python ran it. An embedder with its own `claude` executor must do the
+  same.
+
+### Changed
+
+- **The code-tree check runs before every node, not only `command` nodes**
+  (SCARIFW-3628, ADR 0059 amending ADR 0058). A `claude` gate reads, and may run,
+  the factory's scripts, so a changed `codeTrees` entry now fails the next node
+  of any executor with `code_tree_changed:` before its executor is called. A
+  graph whose node writes into a checked tree now fails at its next node of any
+  kind, where it used to fail only at its next `command` node.
+
+### Fixed
+
+- **A token in a node's `cwd` fails the node instead of rejecting the run**
+  (SCARIFW-3628). A node `cwd` binding `{{ run.base_sha }}` (or the new
+  `{{ run.factory_dir }}`) on a run without that value made `runFactory` reject,
+  leaving the node's row running and the run's row unfinalized. The `cwd` is now
+  substituted with the prompt and commands, so the node fails with
+  `template substitution error:` and the run ends `failed` and is finalized.
 
 ## [0.7.0] — 2026-12-24
 

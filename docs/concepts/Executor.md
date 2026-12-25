@@ -16,7 +16,11 @@ in the [[Runs-DB]].
 - **`claude`** — spawns the Claude CLI in stream-json mode. Sends a
   single user message on stdin containing prior run history + the
   node's prompt. Parses stdout for the [[Sentinel]] to determine the
-  node's status. See [[0003-Claude-Streaming-Default]].
+  node's status. See [[0003-Claude-Streaming-Default]]. The CLI inherits
+  the runner's environment with `PYTHONDONTWRITEBYTECODE=1` and a
+  `PYTHONPYCACHEPREFIX` naming an empty temporary directory made for that node
+  and removed when it ends, set last, as a command's are (see below and
+  [[0059-Code-Trees-Before-Every-Node-And-Factory-Dir]]).
 - **`check-merge`** — a read-only probe of whether the worktree's HEAD
   merges cleanly into a base branch. See the `check-merge-step` spec.
 - **`command`** — runs declared shell commands in order, with no model,
@@ -61,7 +65,10 @@ iff every command met its `expect`. Full rules: [[0051-Command-Executor]].
 Every command's environment carries `MINIFAC_BASE_SHA`, the commit
 `{{ run.base_sha }}` resolves to or the empty string when the run recorded
 none, and `GIT_NO_REPLACE_OBJECTS=1`, so git ignores `refs/replace/*`
-(SCARIFW-3607). Both replace a value inherited from the environment.
+(SCARIFW-3607). It also carries `MINIFAC_FACTORY_DIR`, the pinned factory
+checkout `{{ run.factory_dir }}` resolves to, or the empty string when the
+embedder named none (SCARIFW-3628). All three replace a value inherited from
+the environment.
 
 It also carries `PYTHONDONTWRITEBYTECODE=1` and a `PYTHONPYCACHEPREFIX` naming an
 empty temporary directory made for that command and removed when it ends. Python

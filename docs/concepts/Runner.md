@@ -66,12 +66,13 @@ events, it queries [[Runs-DB]] directly. See
 
 ## Code trees
 
-A `command` node often runs a script from the factory's own checkout, and an
+A gate often runs or reads a script from the factory's own checkout, and an
 earlier node running as the same user can rewrite it. A caller of `runFactory`
 names such directories in `codeTrees`; the pinned library's tree is added for
 it. The runner records them before the first dispatch, a resumed run's included,
-and compares them before every `command` dispatch. A difference fails that node
-before it starts, with one `stderr` event:
+and compares them before every dispatch, whatever the node's executor
+([[0059-Code-Trees-Before-Every-Node-And-Factory-Dir]]). A difference fails that
+node before it starts, with one `stderr` event:
 
 ```
 code_tree_changed: factory skills/x/scripts/gate.sh: recorded file of 20 bytes, sha256 …, found file of 20 bytes, sha256 … (path "/…/skills/x/scripts/gate.sh")
@@ -79,10 +80,17 @@ code_tree_changed: factory skills/x/scripts/gate.sh: recorded file of 20 bytes, 
 
 A symlink is compared as a symlink, so one that is retargeted, or that replaces a
 file, is a difference whatever it points at. `.git` and `__pycache__` directories
-are skipped; the `command` [[Executor]] keeps Python from reading the second.
+are skipped; the `command` and `claude` [[Executor]]s keep Python from reading
+the second.
 `minifac run` and `minifac serve` pass no `codeTrees`: their project is the
 repository the run is changing. What the check does not cover is listed in
 [[0058-Code-Tree-Digests-Before-Command-Nodes]].
+
+A caller that names the factory's checkout as a code tree can also pass it as
+`factoryDir`. Steps then reach it as `{{ run.factory_dir }}` (and commands as
+`MINIFAC_FACTORY_DIR`), so a gate reads its scripts from the checked tree rather
+than from a copy under the run's cwd. Without `factoryDir` the token fails the
+node that binds it, in its `with:` or its `cwd`, and the run ends `failed`.
 
 ## Cross-node session resume
 

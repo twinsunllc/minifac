@@ -8,6 +8,10 @@ tags: [decision]
 
 # 0058: Check the code a command node runs by digest, not by making it read-only
 
+> Amended by [[0059-Code-Trees-Before-Every-Node-And-Factory-Dir]] (SCARIFW-3628):
+> the comparison below runs before every dispatch, whatever the node's executor,
+> not only before `command` nodes. Everything else here stands.
+
 ## Context
 
 A `command` node ([[0051-Command-Executor]]) runs with whatever credentials its
@@ -50,7 +54,9 @@ with `code_tree_changed: <label> <path>: recorded <what>, found <what>`.
   leave a way in, because Python runs a `.pyc` whose recorded mtime and size
   match the source. The `command` executor therefore gives each command
   `PYTHONPYCACHEPREFIX`, an empty directory of its own, and
-  `PYTHONDONTWRITEBYTECODE=1`, set after everything a caller supplies.
+  `PYTHONDONTWRITEBYTECODE=1`, set after everything a caller supplies. Since
+  [[0059-Code-Trees-Before-Every-Node-And-Factory-Dir]] the `claude` executor
+  does the same for each node it spawns.
 - **Resume.** The trees are recorded when the process starts the run or resumes
   it. The digests are not kept in runs.db.
 - **No switch.** A caller that passes no `codeTrees` gets no check beyond the
@@ -72,7 +78,9 @@ with `code_tree_changed: <label> <path>: recorded <what>, found <what>`.
     tool or a file a tree's symlink leads to;
   - `.git`, including hooks and configuration a `git` command run there would
     use, and a file inside `__pycache__` that a command names by path;
-  - Python started with `-I` or `-E`, which ignores both variables;
+  - Python started with `-I` or `-E`, which ignores both variables, by a
+    command or, since ADR 0059, by an agent in a `claude` node, which can also
+    unset them in its own shell;
   - a tree already changed when the run starts or resumes. It is recorded as
     found. The library's tree is cached under `$MINIFAC_HOME` between runs, so
     a change an earlier run made to it is in that position.
@@ -100,3 +108,4 @@ with `code_tree_changed: <label> <path>: recorded <what>, found <what>`.
 - [[Executor]]
 - [[0051-Command-Executor]]
 - [[0057-Output-Digests-Over-Read-Only-Outputs]]
+- [[0059-Code-Trees-Before-Every-Node-And-Factory-Dir]]

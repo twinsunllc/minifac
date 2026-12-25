@@ -36,6 +36,9 @@ export interface Substitutions {
     /** The run's recorded base commit. The one `run.*` field whose absence
      * throws instead of passing through: see `resolveToken`. */
     base_sha?: string;
+    /** The pinned factory checkout the embedder materialized (SCARIFW-3628).
+     * Like `base_sha`, its absence throws instead of passing through. */
+    factory_dir?: string;
     feedback?: string;
     resumed_at?: string;
     follow_up?: string;
@@ -185,6 +188,16 @@ function resolveToken(
         throw new TemplateSubstitutionError("run.base_sha: this run has no recorded base commit");
       }
       return run.base_sha;
+    }
+    if (field === "factory_dir") {
+      // SCARIFW-3628: fails closed, as `base_sha` does. A gate reads its
+      // scripts under this path, so neither the literal token nor an empty
+      // string (which would make `{{ run.factory_dir }}/gates/x` the absolute
+      // `/gates/x`) may stand in for a checkout the embedder never named.
+      if (run.factory_dir === undefined) {
+        throw new TemplateSubstitutionError("run.factory_dir: this run has no factory directory");
+      }
+      return run.factory_dir;
     }
     if (field === "feedback") {
       // The human answer a resumed run carries (ADR 0042). The EMPTY STRING

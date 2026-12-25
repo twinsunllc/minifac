@@ -1,9 +1,9 @@
 ## ADDED Requirements
 
-### Requirement: Code trees are checked before every command dispatch
+### Requirement: Code trees are checked before every dispatch
 
 `runFactory` SHALL accept `codeTrees`, a list of `{ label, root }` naming
-directories whose files a `command` node may execute. When the loaded factory
+directories whose files a node may execute or read. When the loaded factory
 pins a library, the runner SHALL add the library's materialized tree with the
 label `library`. It SHALL NOT add the project root itself. A root named twice
 SHALL be checked once, under its first label.
@@ -23,13 +23,16 @@ it. A symlink or a file of either name SHALL be recorded. A root that does not
 exist SHALL be recorded as absent, and an entry that cannot be read as
 unreadable.
 
-Before dispatching a node whose executor is `command`, the runner SHALL compare
-every tree with its record. When an entry was added, removed or differs, or the
+Before dispatching any node, whatever its executor, the runner SHALL compare
+every tree with its record. (SCARIFW-3612 checked only `command` nodes;
+SCARIFW-3628, change `factory-dir-token`, widened it: a `claude` gate reads, and
+may run, the factory's scripts, and a node that judges the run must not be handed
+scripts the run itself rewrote.) When an entry was added, removed or differs, or the
 root resolves elsewhere, appeared or is gone, it SHALL fail the node about to be
 dispatched: the node is recorded `failed`, the run ends `node_failed` with that
 node as `proximateNodeId`, and nothing of the node is dispatched. It SHALL
 compare everything but file contents across a tree before it reads any file in
-that tree. A node with another executor SHALL NOT be checked.
+that tree.
 
 The runner SHALL emit one `stderr` event for that node, a single line reading
 `code_tree_changed: <label> <relpath>: recorded <what>, found <what> (path
@@ -38,7 +41,7 @@ SHALL be escaped as in a JSON string, so that it cannot break the line.
 
 The check does not cover:
 
-- a file changed after the check, while the command node runs;
+- a file changed after the check, while the node runs;
 - code outside the trees, or where a symlink in a tree leads;
 - `.git` directories, and a file in `__pycache__` a command names by path;
 - a tree already changed when the run starts or resumes.
@@ -76,6 +79,13 @@ The check does not cover:
 - **WHEN** a parked run is resumed at a `command` node, and a checked tree changes
   after the trees are recorded and before that node is dispatched
 - **THEN** the node fails the same way
+
+#### Scenario: A claude gate after a rewritten script
+
+- **WHEN** an agent node rewrites a script in a checked tree, and the next node's
+  executor is `claude`
+- **THEN** that node is not dispatched, its executor is never called, and the
+  `stderr` line begins `code_tree_changed:` and names the script
 
 #### Scenario: Without code trees nothing is compared
 
