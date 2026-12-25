@@ -49,5 +49,16 @@ jobs:
       - name: Build
         run: npm run build
 
+      # SCARIFW-3620: command.boundary.e2e runs commands under `unshare --user --pid`.
+      # Ubuntu's AppArmor restricts unprivileged user namespaces; lift that for the job,
+      # and require the test to run rather than skip.
+      - name: Allow unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
       - name: Test
         run: npm test
+        env:
+          MINIFAC_REQUIRE_NODE_BOUNDARY: "1"

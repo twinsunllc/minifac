@@ -5,7 +5,9 @@
 // and a `result` value written to `<outputs_dir>/result.json`. Each command
 // is `/bin/sh -c <run>` in its own process group; the group is killed at the
 // command's timeout, when the run's abort signal fires, and again once the
-// command exits, so nothing a command started outlives the node. Live groups
+// command exits, so nothing a command started outlives the node. A process
+// that leaves the group (`setsid`) is out of reach of that kill; an embedder
+// that must end those too passes a `launchPrefix` (see the option). Live groups
 // are also killed when the minifac process exits or receives SIGINT, SIGTERM
 // or SIGHUP (see `killAllCommandGroups`).
 //
@@ -157,6 +159,20 @@ export interface CommandExecutorOptions {
   killGraceMs?: number;
   /** Byte bound on each tail. Default 8192. */
   tailBytes?: number;
+  /**
+   * An argv each command's `/bin/sh -c <run>` is spawned under: `<prefix...> /bin/sh -c
+   * <run>`. Unset or empty, the shell is spawned directly, as before. The first element
+   * is resolved on the command's PATH, like any spawn.
+   *
+   * The prefix process is the one spawned detached, so it leads the command's process
+   * group and every kill above (timeout, abort, the shell's exit, the process hooks)
+   * reaches it and whatever stayed in its group. A command's exit code and signal are the
+   * prefix's, so a prefix must pass on its child's. minifac does not decide what the
+   * prefix is or when to use one: an embedder passes, for example, `unshare --user
+   * --pid --fork --kill-child --` to run each command in a pid namespace of its own that
+   * the kernel kills whole when the command's shell ends (SCARIFW-3620).
+   */
+  launchPrefix?: readonly string[];
 }
 
 /** Last `limit` bytes of `buf`, cut at a UTF-8 character boundary. */
@@ -338,6 +354,7 @@ function startCommand(
     tailBytes: number;
     captureStdout: boolean;
     abortSignal: AbortSignal | undefined;
+    launchPrefix: readonly string[];
   },
 ): RunningCommand {
   const channel = new EventChannel();
@@ -351,7 +368,8 @@ function startCommand(
   let aborted = false;
 
   installProcessHooks();
-  const child: ChildProcess = nodeSpawn("/bin/sh", ["-c", cmd.run], {
+  const [file, ...args] = [...opts.launchPrefix, "/bin/sh", "-c", cmd.run];
+  const child: ChildProcess = nodeSpawn(file as string, args, {
     cwd,
     env,
     detached: true,
@@ -554,10 +572,12 @@ export class CommandExecutor implements NodeExecutor {
 
   private readonly killGraceMs: number;
   private readonly tailBytes: number;
+  private readonly launchPrefix: readonly string[];
 
   constructor(options: CommandExecutorOptions = {}) {
     this.killGraceMs = options.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
     this.tailBytes = options.tailBytes ?? DEFAULT_TAIL_BYTES;
+    this.launchPrefix = [...(options.launchPrefix ?? [])];
   }
 
   async *run(node: ResolvedNode, ctx: RunContext): AsyncIterable<NodeEvent> {
@@ -642,6 +662,7 @@ export class CommandExecutor implements NodeExecutor {
             tailBytes: this.tailBytes,
             captureStdout: spec.result_from === cmd.id,
             abortSignal: ctx.abortSignal,
+            launchPrefix: this.launchPrefix,
           });
           for await (const event of running.events) yield event;
           const out = await running.outcome;
