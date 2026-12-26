@@ -162,7 +162,9 @@ export interface CommandExecutorOptions {
   /**
    * An argv each command's `/bin/sh -c <run>` is spawned under: `<prefix...> /bin/sh -c
    * <run>`. Unset or empty, the shell is spawned directly, as before. The first element
-   * is resolved on the command's PATH, like any spawn.
+   * must be an absolute path, and the constructor throws otherwise: it is spawned as
+   * given, never looked up on the command's PATH, which the node's own environment sets
+   * (SCARIFW-3648).
    *
    * The prefix process is the one spawned detached, so it leads the command's process
    * group and every kill above (timeout, abort, the shell's exit, the process hooks)
@@ -172,9 +174,13 @@ export interface CommandExecutorOptions {
    * signal an init has no handler for, so a SIGTERM would leave the shell running the
    * rest of `run` until the grace ran out. A command's exit code and signal are the
    * prefix's, so a prefix must pass on its child's. minifac does not decide what the
-   * prefix is or when to use one: an embedder passes, for example, `unshare --user
-   * --pid --fork --kill-child --` to run each command in a pid namespace of its own that
-   * the kernel kills whole when the command's shell ends (SCARIFW-3620).
+   * prefix is or when to use one: an embedder passes, for example, `/usr/bin/unshare
+   * --user --pid --fork --kill-child -- /usr/bin/tini -s --` to run each command in a
+   * pid namespace of its own that the kernel kills whole when the command's shell ends
+   * (SCARIFW-3620). With an init such as tini as the namespace's first process, an
+   * orphan the shell leaves is reaped rather than left a zombie, and a shell killed by
+   * signal N is reported as exit 128+N, tini's own exit status (SCARIFW-3648). The
+   * SIGKILL at the timeout and abort is kept whatever the prefix runs.
    */
   launchPrefix?: readonly string[];
 }
@@ -592,6 +598,12 @@ export class CommandExecutor implements NodeExecutor {
     this.killGraceMs = options.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
     this.tailBytes = options.tailBytes ?? DEFAULT_TAIL_BYTES;
     this.launchPrefix = [...(options.launchPrefix ?? [])];
+    const launcher = this.launchPrefix[0];
+    if (launcher !== undefined && !path.isAbsolute(launcher)) {
+      throw new Error(
+        `CommandExecutor: launchPrefix[0] must be an absolute path, got ${JSON.stringify(launcher)}`,
+      );
+    }
   }
 
   async *run(node: ResolvedNode, ctx: RunContext): AsyncIterable<NodeEvent> {
