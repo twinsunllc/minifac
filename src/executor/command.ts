@@ -166,7 +166,11 @@ export interface CommandExecutorOptions {
    *
    * The prefix process is the one spawned detached, so it leads the command's process
    * group and every kill above (timeout, abort, the shell's exit, the process hooks)
-   * reaches it and whatever stayed in its group. A command's exit code and signal are the
+   * reaches it and whatever stayed in its group. With a prefix set, the timeout and the
+   * abort send SIGKILL at once, with no SIGTERM and no `killGraceMs`: a prefix that
+   * starts a pid namespace makes the shell that namespace's init, and the kernel drops a
+   * signal an init has no handler for, so a SIGTERM would leave the shell running the
+   * rest of `run` until the grace ran out. A command's exit code and signal are the
    * prefix's, so a prefix must pass on its child's. minifac does not decide what the
    * prefix is or when to use one: an embedder passes, for example, `unshare --user
    * --pid --fork --kill-child --` to run each command in a pid namespace of its own that
@@ -433,9 +437,19 @@ function startCommand(
     let spawnError: string | null = null;
 
     // SIGTERM the group, then SIGKILL it after the grace. The shell's exit
-    // (handled below) SIGKILLs the group in any case.
+    // (handled below) SIGKILLs the group in any case. Under a launchPrefix
+    // the group is SIGKILLed at once: a prefix that starts a pid namespace
+    // makes the shell that namespace's init, which drops a SIGTERM it has no
+    // handler for, so the shell would go on to the run's next line until the
+    // grace ran out.
+    let terminating = false;
     const terminate = () => {
-      if (graceTimer) return;
+      if (terminating) return;
+      terminating = true;
+      if (opts.launchPrefix.length > 0) {
+        killGroup(pid, "SIGKILL");
+        return;
+      }
       killGroup(pid, "SIGTERM");
       graceTimer = setTimeout(() => killGroup(pid, "SIGKILL"), opts.killGraceMs);
     };

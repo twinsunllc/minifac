@@ -182,5 +182,23 @@ describe.skipIf(refusal !== null && !required)(
       leftovers.push(...survivors);
       expect(survivors).toEqual([]);
     });
+
+    it("ends the whole run at its timeout with the default grace: the shell runs no later line", async () => {
+      // The shell is the namespace's init, which the kernel shields from a SIGTERM it has
+      // no handler for. A SIGTERM to the group would kill only the sleep, and the shell
+      // would go on to `touch`.
+      const sleeper = tag();
+      const after = path.join(dir, "after");
+      const out = await runNode(new CommandExecutor({ launchPrefix: PREFIX }), {
+        commands: [{ id: "slow", run: `sleep ${sleeper}; touch '${after}'`, timeout_seconds: 1 }],
+      });
+      expect(out.record?.timed_out).toBe(true);
+      expect(out.status).not.toBe("succeeded");
+      const survivors = await settle(sleeper, 2000);
+      leftovers.push(...survivors);
+      expect(survivors).toEqual([]);
+      await new Promise((r) => setTimeout(r, 1000));
+      await expect(readFile(after)).rejects.toThrow(/ENOENT/);
+    });
   },
 );
