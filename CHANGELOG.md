@@ -13,6 +13,17 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
 
 ### Added
 
+- **`CommandExecutor` `launchPrefix`** (SCARIFW-3620). An argv each command's
+  `/bin/sh -c <run>` is spawned under, for example `unshare --user --pid --fork
+  --kill-child --`, so an embedder can run each command in a pid namespace the
+  kernel kills whole when the command's shell ends, which reaches a process that
+  left the group with `setsid`. The prefix process leads the command's group, so
+  the timeout, abort and exit kills still reach it; the command's exit code is the
+  prefix's. With a prefix, the timeout and abort SIGKILL the group at once, with no
+  SIGTERM and no grace: the shell is the namespace's init, which drops a SIGTERM it
+  has no handler for, so it would go on to the run's next line. Unset, commands spawn
+  as before. CI runs the real-process test with
+  `MINIFAC_REQUIRE_NODE_BOUNDARY=1`, so a runner that refuses unshare fails it.
 - **`{{ run.factory_dir }}`: a step can name the pinned factory checkout**
   (SCARIFW-3628, ADR 0059). `runFactory` takes `factoryDir`, the absolute path of
   the factory's checkout the embedder materialized. The token resolves to it in a
