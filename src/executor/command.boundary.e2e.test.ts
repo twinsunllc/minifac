@@ -5,12 +5,19 @@
 // the same command with no prefix: the escapee left the process group, so the
 // group kill misses it and it is still alive.
 //
+// SCARIFW-3648: the prefix names unshare by absolute path and runs tini as the
+// namespace's init, so the command's shell is pid 2 and tini reaps what it
+// orphans. The reaping case's contrast drops tini: the shell is init, and once
+// it has exec'd a program that never waits, the orphan stays a zombie.
+//
 // Linux only. Where unshare is refused (Docker's default seccomp profile, a
-// kernel without unprivileged user namespaces) the suite is skipped, unless
-// MINIFAC_REQUIRE_NODE_BOUNDARY=1, which CI sets so a refusal is a failure.
+// kernel without unprivileged user namespaces) or tini is missing, the suite is
+// skipped, unless MINIFAC_REQUIRE_NODE_BOUNDARY=1, which CI sets so a refusal is
+// a failure.
 
 import { spawnSync } from "node:child_process";
 import { randomInt } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -23,8 +30,9 @@ const FACTORY: Factory = { name: "t", brief: "none", nodes: {}, edges: [] };
 
 const uid = process.getuid?.() ?? -1;
 const gid = process.getgid?.() ?? -1;
-const PREFIX = [
-  "unshare",
+const TINI = "/usr/bin/tini";
+const UNSHARE = [
+  "/usr/bin/unshare",
   "--user",
   `--map-user=${uid}`,
   `--map-group=${gid}`,
@@ -33,9 +41,11 @@ const PREFIX = [
   "--kill-child",
   "--",
 ];
+const PREFIX = [...UNSHARE, TINI, "-s", "--"];
 
 function boundaryRefusal(): string | null {
   if (process.platform !== "linux") return `platform ${process.platform}`;
+  if (!existsSync(TINI)) return `${TINI} not found`;
   const probe = spawnSync(PREFIX[0] as string, [...PREFIX.slice(1), "true"], { encoding: "utf8" });
   if (probe.error) return probe.error.message;
   if (probe.status !== 0) return (probe.stderr || `exit ${probe.status}`).trim();
@@ -109,6 +119,53 @@ async function settle(tag: string, ms: number): Promise<number[]> {
   }
 }
 
+/** Field `index` (1-based, as in proc(5)) of /proc/<pid>/stat, or null when it is gone. */
+async function statField(pid: number, index: number): Promise<string | null> {
+  const stat = await readFile(`/proc/${pid}/stat`, "latin1").catch(() => null);
+  if (stat === null) return null;
+  // The command name is in parentheses and may hold spaces; the fields after it are not.
+  const after = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  return after[index - 3] ?? null;
+}
+
+/** Host pids of zombies (state Z) whose parent is one of `parents`. */
+async function zombiesUnder(parents: number[]): Promise<number[]> {
+  const found: number[] = [];
+  for (const entry of await readdir("/proc")) {
+    if (!/^\d+$/.test(entry)) continue;
+    const pid = Number(entry);
+    if ((await statField(pid, 3)) !== "Z") continue;
+    if (parents.includes(Number(await statField(pid, 4)))) found.push(pid);
+  }
+  return found;
+}
+
+/**
+ * Runs `sh -c 'sleep 0.3 &'`, which orphans its `sleep` at once, then execs `sleep <tag>`,
+ * which never waits on a child. While that runs, returns the zombies left under the
+ * namespace's init: the `sleep <tag>` process itself, when the shell was init, or its parent
+ * (tini) when tini was.
+ */
+async function zombiesLeftBy(executor: CommandExecutor): Promise<number[]> {
+  const holder = `2.${randomInt(100000, 999999)}`;
+  const running = runNode(executor, {
+    commands: [{ id: "orphan", run: `sh -c 'sleep 0.3 &'\nexec sleep ${holder}` }],
+  });
+  let holderPid: number | undefined;
+  for (let i = 0; i < 100 && holderPid === undefined; i++) {
+    holderPid = (await pidsWith(holder))[0];
+    if (holderPid === undefined) await new Promise((r) => setTimeout(r, 20));
+  }
+  expect(holderPid).toBeDefined();
+  // The orphan exits 0.3 s in; look well after that, while `sleep <tag>` still runs.
+  await new Promise((r) => setTimeout(r, 1000));
+  const init = Number(await statField(holderPid as number, 4));
+  const zombies = await zombiesUnder([holderPid as number, init]);
+  const out = await running;
+  expect(out.status).toBe("succeeded");
+  return zombies;
+}
+
 /** A `sleep` duration no other process on the host has in its argv. */
 function tag(): string {
   return `3000.${randomInt(100000, 999999)}`;
@@ -160,6 +217,22 @@ describe.skipIf(refusal !== null && !required)(
       const survivors = await pidsWith(escapee);
       leftovers.push(...survivors, ...(await pidsWith(doubleForked)));
       expect(survivors.length).toBe(1);
+    });
+
+    it("reaps an orphan that exits while the command still runs: no zombie under tini", async () => {
+      expect(await zombiesLeftBy(new CommandExecutor({ launchPrefix: PREFIX }))).toEqual([]);
+    });
+
+    it("contrast: without tini the shell is init, and the orphan stays a zombie", async () => {
+      expect(await zombiesLeftBy(new CommandExecutor({ launchPrefix: UNSHARE }))).toHaveLength(1);
+    });
+
+    it("reports a shell killed by a signal as tini's exit 128+N, a failure", async () => {
+      const out = await runNode(new CommandExecutor({ launchPrefix: PREFIX }), {
+        commands: [{ id: "killed", run: "kill -KILL $$" }],
+      });
+      expect(out.record?.exit_code).toBe(137);
+      expect(out.status).toBe("failed");
     });
 
     it("passes the command's exit code through the prefix", async () => {

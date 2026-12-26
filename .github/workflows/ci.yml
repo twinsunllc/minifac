@@ -58,6 +58,10 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
 
+      # SCARIFW-3648: the boundary test runs tini as the namespace's init, at /usr/bin/tini.
+      - name: Install tini
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends tini
+
       - name: Test
         run: npm test
         env:

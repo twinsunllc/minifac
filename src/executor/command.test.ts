@@ -90,6 +90,18 @@ describe("CommandExecutor", () => {
     expect([ex.supportsMcp, ex.supportsNudge, ex.supportsResume]).toEqual([false, false, false]);
   });
 
+  it("refuses a launchPrefix whose first element is not an absolute path (SCARIFW-3648)", () => {
+    expect(() => new CommandExecutor({ launchPrefix: ["unshare", "--"] })).toThrow(
+      'CommandExecutor: launchPrefix[0] must be an absolute path, got "unshare"',
+    );
+    expect(() => new CommandExecutor({ launchPrefix: ["./bin/unshare", "--"] })).toThrow(
+      /absolute path/,
+    );
+    expect(() => new CommandExecutor({ launchPrefix: ["/usr/bin/unshare", "--"] })).not.toThrow();
+    expect(() => new CommandExecutor({ launchPrefix: [] })).not.toThrow();
+    expect(() => new CommandExecutor({})).not.toThrow();
+  });
+
   it("all green: succeeds with one result entry per command", async () => {
     const out = await runNode({
       commands: [

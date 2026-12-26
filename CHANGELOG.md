@@ -13,6 +13,12 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
 
 ### Added
 
+- **`CommandExecutor` refuses a relative `launchPrefix[0]`** (SCARIFW-3648). The
+  constructor throws when the prefix's first element is not an absolute path, so the
+  launcher is never looked up on the command's PATH, which the node's environment
+  sets. The boundary test now runs `/usr/bin/unshare ... -- /usr/bin/tini -s --`:
+  with tini as the namespace's init an orphan the shell leaves is reaped, not left a
+  zombie, and a shell killed by signal N reports exit 128+N. CI installs tini.
 - **`CommandExecutor` `launchPrefix`** (SCARIFW-3620). An argv each command's
   `/bin/sh -c <run>` is spawned under, for example `unshare --user --pid --fork
   --kill-child --`, so an embedder can run each command in a pid namespace the
