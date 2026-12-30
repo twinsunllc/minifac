@@ -13,6 +13,25 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
 
 ### Added
 
+- **`CommandExecutor` `killGroup` and `beforeResult` options, and `runFactory`'s
+  `outputsRoot`** (SCARIFW-3683). `killGroup(pgid, signal)` replaces
+  `process.kill(-pgid, signal)` for every signal sent to a command's group, so an
+  embedder whose `launchPrefix` runs commands as another user can still reach them.
+  `beforeResult(ctx)` is awaited after the last command settles and before the
+  `result_file` is read or `result.json` written, so an embedder can take the outputs
+  dir back first; a throw fails the node `before_result: <message>`. `outputsRoot`
+  puts the run's outputs tree somewhere other than `${MINIFAC_HOME}/outputs`. Unset,
+  each behaves as before.
+
+### Changed
+
+- **`result.json` and `result_file` no longer follow a planted link or block on a
+  FIFO** (SCARIFW-3683). `result.json` is written through a temp file of a random
+  name, created with `O_CREAT | O_EXCL | O_NOFOLLOW`. A `result_file` is opened
+  `O_NOFOLLOW | O_NONBLOCK` after the existing outside-the-dir check, and refused
+  unless it is a regular file of at most 4 MiB that is the same file its resolved path
+  names.
+
 - **`CommandExecutor` refuses a relative `launchPrefix[0]`** (SCARIFW-3648). The
   constructor throws when the prefix's first element is not an absolute path, so the
   launcher is never looked up on the command's PATH, which the node's environment

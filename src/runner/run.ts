@@ -104,6 +104,13 @@ export interface RunOptions {
   store?: RunStore;
   /** Optional pre-generated run id. */
   runId?: string;
+  /**
+   * The directory each run's outputs tree goes under: `<outputsRoot>/<runId>/<node>/<iteration>/`.
+   * Unset, `${MINIFAC_HOME}/outputs`, as before. An embedder whose node processes run as
+   * another user, who cannot reach `MINIFAC_HOME`, points it at a directory they can reach,
+   * while the rest of the runner's state stays under `MINIFAC_HOME`.
+   */
+  outputsRoot?: string;
   /** Optional branch name to persist on the runs DB row. */
   branchName?: string;
   /** Optional cancellation signal. */
@@ -269,7 +276,7 @@ export async function runFactory(loaded: LoadedFactory, options: RunOptions): Pr
   const runId = options.runId ?? randomUUID();
   const priorResults: NodeResult[] = [];
   const log: ExecutionLogEntry[] = [];
-  const outputsRoot = path.join(minifacHome(), "outputs", runId);
+  const outputsRoot = path.join(options.outputsRoot ?? path.join(minifacHome(), "outputs"), runId);
 
   // Per-node outputs dirs are mkdirp'd ad-hoc when a node dispatches; we
   // mkdirp the per-run root here unconditionally so the run's state tree

@@ -124,12 +124,17 @@ When a command declares `tool`, the executor SHALL resolve it before spawning: a
 
 ### Requirement: Command result
 
-The executor SHALL write `<outputs_dir>/result.json` whether the node succeeds or fails, holding the emitted keys (below) and `commands`: one entry per command reached, in order, each with `id`, `exit_code`, `signal`, `duration_ms`, `host_missing`, `timed_out`, `met`, `stdout_tail` and `stderr_tail`. Each tail SHALL be at most 8192 bytes by default and SHALL NOT begin mid-character. A node declaring `outputs: { result: { type: value } }` SHALL have the file indexed.
+The executor SHALL write `<outputs_dir>/result.json` whether the node succeeds or fails, holding the emitted keys (below) and `commands`: one entry per command reached, in order, each with `id`, `exit_code`, `signal`, `duration_ms`, `host_missing`, `timed_out`, `met`, `stdout_tail` and `stderr_tail`. Each tail SHALL be at most 8192 bytes by default and SHALL NOT begin mid-character. A node declaring `outputs: { result: { type: value } }` SHALL have the file indexed. The file SHALL be written through a temp file in the outputs dir whose name is not predictable, created exclusively and without following a symlink (`O_CREAT | O_EXCL | O_NOFOLLOW`), then renamed over `result.json`; nothing already present under a temp name SHALL be opened or written through.
 
 #### Scenario: Bounded tails
 
 - **WHEN** a command writes more than 8192 bytes to stdout and to stderr
 - **THEN** each tail is at most 8192 bytes and ends with the last line written
+
+#### Scenario: Link planted at a temp name
+
+- **WHEN** the outputs dir holds a symlink named `.result.json.<pid>.tmp` to a file outside it
+- **THEN** the node's `result.json` is a regular file and the link's target is unchanged
 
 #### Scenario: Declared output indexed
 
@@ -138,7 +143,7 @@ The executor SHALL write `<outputs_dir>/result.json` whether the node succeeds o
 
 ### Requirement: Emitted result keys
 
-With `result_from: <id>`, once that command has run, the executor SHALL parse its stdout, less every line matching `^REASON:`, as a JSON object. With `result_file`, it SHALL resolve the path against `run.outputs_dir`, refuse a path that lies outside it after symlinks are resolved, and parse the file as a JSON object. The object's keys SHALL be merged into the result, and the executor's `commands` SHALL replace an emitted `commands` key. JSON that does not parse, a non-object, an outside path, or a missing `result_file` when every command was green SHALL fail the node with the reason `result_parse: <command id or result_file>: <error>`.
+With `result_from: <id>`, once that command has run, the executor SHALL parse its stdout, less every line matching `^REASON:`, as a JSON object. With `result_file`, it SHALL resolve the path against `run.outputs_dir`, refuse a path that lies outside it after symlinks are resolved, open the resolved path without following a symlink and without blocking (`O_NOFOLLOW | O_NONBLOCK`), refuse it unless the descriptor is a regular file of at most 4 MiB that is the same file the resolved path names, and parse its contents as a JSON object. The object's keys SHALL be merged into the result, and the executor's `commands` SHALL replace an emitted `commands` key. JSON that does not parse, a non-object, an outside path, or a missing `result_file` when every command was green SHALL fail the node with the reason `result_parse: <command id or result_file>: <error>`.
 
 #### Scenario: Keys merged
 
@@ -154,6 +159,25 @@ With `result_from: <id>`, once that command has run, the executor SHALL parse it
 
 - **WHEN** `result_file` is `../escape.json`, or a symlink in the outputs dir to a file outside it
 - **THEN** the node fails with `resolves outside run.outputs_dir` and nothing from the file is merged
+
+#### Scenario: Result file that is not a regular file
+
+- **WHEN** `result_file` names a FIFO in the outputs dir
+- **THEN** the node fails promptly with `result_parse: <result_file>: not a regular file`, without waiting for a writer
+
+### Requirement: Embedder hooks around a command's group and result
+
+`CommandExecutorOptions` SHALL accept `killGroup(pgid, signal)`; when given, every signal the executor sends a command's process group (the timeout, the abort, the shell's exit, an abandoned stream, and `killAllCommandGroups`) SHALL go through it instead of `process.kill(-pgid, signal)`, and a throw from it SHALL be ignored. It SHALL accept `beforeResult(ctx)`; when given, the executor SHALL await it once every command has settled and before `result_file` is read or `result.json` written. A throw from `beforeResult` SHALL fail the node with `sentinel` `before_result: <message>` and outcome `error`, and SHALL leave `result.json` unwritten. With neither option the executor SHALL behave as before.
+
+#### Scenario: Group signalled through the hook
+
+- **WHEN** a command with `timeout_seconds: 1` runs `sleep 30` under an executor given `killGroup`
+- **THEN** the hook receives the command's process group with `SIGTERM`, and the command is `timed_out`
+
+#### Scenario: Directory taken back before the result
+
+- **WHEN** an executor given `beforeResult` runs a node with `result_file`
+- **THEN** the hook runs after the last command and the merged keys are what the file holds once the hook has returned
 
 ### Requirement: Command failure reason
 

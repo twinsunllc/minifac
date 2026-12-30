@@ -556,6 +556,48 @@ describe("CommandExecutor", () => {
       expect(out.meta.sentinel).toBe("result_parse: link.json: resolves outside run.outputs_dir");
     });
 
+    it("refuses a result_file that is a FIFO at once, without blocking on it", async () => {
+      const made = spawnSync("/usr/bin/mkfifo", [path.join(outputsDir, "fifo.json")]);
+      expect(made.status).toBe(0);
+      const started = Date.now();
+      const out = await runNode({
+        result_file: "fifo.json",
+        commands: [{ id: "w", run: "true" }],
+      });
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(out.status).toBe("failed");
+      expect(out.meta.sentinel).toBe("result_parse: fifo.json: not a regular file");
+    });
+
+    it("refuses a result_file larger than the result bound", async () => {
+      const { truncate } = await import("node:fs/promises");
+      const big = path.join(outputsDir, "big.json");
+      await writeFile(big, "{}");
+      await truncate(big, 4 * 1024 * 1024 + 1);
+      const out = await runNode({
+        result_file: "big.json",
+        commands: [{ id: "w", run: "true" }],
+      });
+      expect(out.status).toBe("failed");
+      expect(String(out.meta.sentinel)).toMatch(/^result_parse: big\.json: larger than \d+ bytes$/);
+    });
+
+    it("never writes result.json through a link planted at a temp name", async () => {
+      const { lstat, readdir, symlink } = await import("node:fs/promises");
+      const target = path.join(dir, "elsewhere.txt");
+      await writeFile(target, "untouched\n");
+      // The name the temp file had before it was made unpredictable.
+      await symlink(target, path.join(outputsDir, `.result.json.${process.pid}.tmp`));
+      const out = await runNode({ commands: [{ id: "w", run: "true" }] });
+      expect(out.status).toBe("succeeded");
+      expect(await readFile(target, "utf8")).toBe("untouched\n");
+      expect((await lstat(path.join(outputsDir, "result.json"))).isFile()).toBe(true);
+      const temps = (await readdir(outputsDir)).filter(
+        (name) => name.startsWith(".result.json.") && name !== `.result.json.${process.pid}.tmp`,
+      );
+      expect(temps).toEqual([]);
+    });
+
     it("fails when a result_file is missing after green commands", async () => {
       const out = await runNode({
         result_file: "absent.json",
@@ -879,5 +921,80 @@ describe("CommandExecutor outcome: error vs failure (ADR 0052)", () => {
     const out = await runNode({ commands: [{ id: "ok", run: "true" }] });
     expect(out.status).toBe("succeeded");
     expect(outcomeOf(out)).toBeUndefined();
+  });
+});
+
+describe("CommandExecutor killGroup and beforeResult hooks", () => {
+  it("signals a command's group through killGroup at the timeout and at the shell's exit", async () => {
+    const calls: Array<[number, NodeJS.Signals]> = [];
+    const executor = new CommandExecutor({
+      killGraceMs: 200,
+      killGroup: (pgid, signal) => {
+        calls.push([pgid, signal]);
+        process.kill(-pgid, signal);
+      },
+    });
+    const out = await runNode(
+      { commands: [{ id: "slow", run: "sleep 30", timeout_seconds: 1 }] },
+      { executor },
+    );
+    expect(out.status).toBe("failed");
+    expect(out.result.commands[0]?.timed_out).toBe(true);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.map(([, signal]) => signal)).toContain("SIGTERM");
+    expect(new Set(calls.map(([pgid]) => pgid)).size).toBe(1);
+    expect(calls[0]?.[0]).toBeGreaterThan(0);
+  });
+
+  it("ignores a killGroup that throws", async () => {
+    const executor = new CommandExecutor({
+      killGraceMs: 200,
+      killGroup: () => {
+        throw new Error("EPERM");
+      },
+    });
+    const out = await runNode({ commands: [{ id: "a", run: "true" }] }, { executor });
+    expect(out.status).toBe("succeeded");
+  });
+
+  it("awaits beforeResult after the last command and before the result_file is read", async () => {
+    const order: string[] = [];
+    const executor = new CommandExecutor({
+      killGraceMs: 200,
+      beforeResult: async (ctx) => {
+        order.push(`before:${ctx.nodeId}`);
+        // What the hook leaves in the dir is what the executor reads.
+        await writeFile(path.join(ctx.outputsDir, "r.json"), '{"sealed":true}');
+      },
+    });
+    const out = await runNode(
+      {
+        result_file: "r.json",
+        commands: [
+          { id: "w", run: `printf '{"sealed":false}' > "$MINIFAC_OUTPUTS_DIR/r.json"; echo ran` },
+        ],
+      },
+      { executor },
+    );
+    expect(order).toEqual(["before:n"]);
+    expect(out.status).toBe("succeeded");
+    expect(out.result.sealed).toBe(true);
+    const ran = out.events.findIndex((e) => e.kind === "stdout" && e.line === "ran");
+    expect(ran).toBeGreaterThan(-1);
+  });
+
+  it("fails the node with before_result when the hook throws, and writes no result.json", async () => {
+    const executor = new CommandExecutor({
+      killGraceMs: 200,
+      beforeResult: () => {
+        throw new Error("could not take the directory back");
+      },
+    });
+    const out = await runNode({ commands: [{ id: "a", run: "true" }] }, { executor });
+    expect(out.status).toBe("failed");
+    expect(out.meta.sentinel).toBe("before_result: could not take the directory back");
+    expect(existsSync(path.join(outputsDir, "result.json"))).toBe(false);
+    const last = [...out.events].reverse().find((e) => e.kind === "status");
+    expect(last?.kind === "status" ? last.outcome : undefined).toBe("error");
   });
 });

@@ -1373,6 +1373,43 @@ describe("runFactory — outputs directory and validation", () => {
     expect(stat.isDirectory()).toBe(true);
   });
 
+  it("puts the outputs tree under the outputsRoot option, prompt token included, when one is given", async () => {
+    const fs = await import("node:fs/promises");
+    const os = await import("node:os");
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "minifac-outputs-root-"));
+    try {
+      let seenDir: string | null = null;
+      let prompt: string | undefined;
+      const factory: Factory = {
+        name: "f",
+        nodes: { a: makeNode({ with: { prompt: "Write to {{ run.outputs_dir }}" } }) },
+        edges: [],
+      };
+      const exec = new FakeExecutor("fake", {
+        a: (ctx, node) => {
+          seenDir = ctx.outputsDir;
+          prompt = node.with?.prompt as string;
+          return [succeeded];
+        },
+      });
+      const reg = new ExecutorRegistry();
+      reg.register(exec);
+      const res = await runFactory(wrap(factory), {
+        registry: reg,
+        runId: "run-root",
+        outputsRoot: root,
+      });
+      expect(res.status).toBe("succeeded");
+      expect(seenDir).toBe(path.join(root, "run-root", "a", "1"));
+      expect(prompt).toBe(`Write to ${path.join(root, "run-root", "a", "1")}`);
+      expect((await fs.stat(seenDir as unknown as string)).isDirectory()).toBe(true);
+      // Nothing of the run's outputs went under MINIFAC_HOME.
+      await expect(fs.stat(path.join(homeDir as string, "outputs", "run-root"))).rejects.toThrow();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("substitutes `{{ run.outputs_dir }}` in the node prompt", async () => {
     let prompt: string | undefined;
     const factory: Factory = {
