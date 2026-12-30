@@ -143,7 +143,7 @@ The executor SHALL write `<outputs_dir>/result.json` whether the node succeeds o
 
 ### Requirement: Emitted result keys
 
-With `result_from: <id>`, once that command has run, the executor SHALL parse its stdout, less every line matching `^REASON:`, as a JSON object. With `result_file`, it SHALL resolve the path against `run.outputs_dir`, refuse a path that lies outside it after symlinks are resolved, open the resolved path without following a symlink and without blocking (`O_NOFOLLOW | O_NONBLOCK`), refuse it unless the descriptor is a regular file of at most 4 MiB that is the same file the resolved path names, and parse its contents as a JSON object. The object's keys SHALL be merged into the result, and the executor's `commands` SHALL replace an emitted `commands` key. JSON that does not parse, a non-object, an outside path, or a missing `result_file` when every command was green SHALL fail the node with the reason `result_parse: <command id or result_file>: <error>`.
+With `result_from: <id>`, once that command has run, the executor SHALL parse its stdout, less every line matching `^REASON:`, as a JSON object. With `result_file`, it SHALL resolve the path against `run.outputs_dir`, refuse a path that lies outside it after symlinks are resolved, open the resolved path without following a symlink and without blocking (`O_NOFOLLOW | O_NONBLOCK`), refuse it unless the descriptor is a regular file with a single link, of at most 4 MiB that is the same file the resolved path names, and parse its contents as a JSON object. The object's keys SHALL be merged into the result, and the executor's `commands` SHALL replace an emitted `commands` key. JSON that does not parse, a non-object, an outside path, or a missing `result_file` when every command was green SHALL fail the node with the reason `result_parse: <command id or result_file>: <error>`.
 
 #### Scenario: Keys merged
 
@@ -164,6 +164,11 @@ With `result_from: <id>`, once that command has run, the executor SHALL parse it
 
 - **WHEN** `result_file` names a FIFO in the outputs dir
 - **THEN** the node fails promptly with `result_parse: <result_file>: not a regular file`, without waiting for a writer
+
+#### Scenario: Result file that is a hard link
+
+- **WHEN** `result_file` names a hard link, in the outputs dir, to a file outside it
+- **THEN** the node fails with `result_parse: <result_file>: has 2 links` and nothing from the file is merged
 
 ### Requirement: Embedder hooks around a command's group and result
 

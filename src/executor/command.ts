@@ -632,7 +632,8 @@ const RESULT_READ_FLAGS = fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsCons
 /**
  * Read a declared result file that `realpath` has already placed inside the outputs dir.
  * Opened without following a link and without blocking, then checked on the descriptor:
- * it must be a regular file no larger than {@link RESULT_FROM_MAX_BYTES} and the same file
+ * it must be a regular file with a single link (a hard link can name a file from outside the
+ * outputs dir, which `realpath` would not reveal), no larger than {@link RESULT_FROM_MAX_BYTES} and the same file
  * (device and inode) the resolved path names, so a path swapped after the check is refused
  * rather than read.
  */
@@ -641,6 +642,7 @@ async function readResultText(realAbs: string): Promise<string> {
   try {
     const st = await handle.stat();
     if (!st.isFile()) throw new Error("not a regular file");
+    if (st.nlink > 1) throw new Error(`has ${st.nlink} links`);
     if (st.size > RESULT_FROM_MAX_BYTES) {
       throw new Error(`larger than ${RESULT_FROM_MAX_BYTES} bytes`);
     }

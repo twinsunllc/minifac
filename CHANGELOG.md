@@ -29,8 +29,8 @@ conflict; a duplicate or oddly-ordered bullet is tidied when a release is cut.
   FIFO** (SCARIFW-3683). `result.json` is written through a temp file of a random
   name, created with `O_CREAT | O_EXCL | O_NOFOLLOW`. A `result_file` is opened
   `O_NOFOLLOW | O_NONBLOCK` after the existing outside-the-dir check, and refused
-  unless it is a regular file of at most 4 MiB that is the same file its resolved path
-  names.
+  unless it is a regular file with a single link, of at most 4 MiB, that is the same
+  file its resolved path names.
 
 - **`CommandExecutor` refuses a relative `launchPrefix[0]`** (SCARIFW-3648). The
   constructor throws when the prefix's first element is not an absolute path, so the

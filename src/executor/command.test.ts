@@ -569,6 +569,20 @@ describe("CommandExecutor", () => {
       expect(out.meta.sentinel).toBe("result_parse: fifo.json: not a regular file");
     });
 
+    it("refuses a result_file that is a hard link to a file outside outputs_dir", async () => {
+      const { link } = await import("node:fs/promises");
+      const outside = path.join(dir, "outside.json");
+      await writeFile(outside, '{"x":1}');
+      await link(outside, path.join(outputsDir, "linked.json"));
+      const out = await runNode({
+        result_file: "linked.json",
+        commands: [{ id: "w", run: "true" }],
+      });
+      expect(out.status).toBe("failed");
+      expect(out.meta.sentinel).toBe("result_parse: linked.json: has 2 links");
+      expect(out.result.x).toBeUndefined();
+    });
+
     it("refuses a result_file larger than the result bound", async () => {
       const { truncate } = await import("node:fs/promises");
       const big = path.join(outputsDir, "big.json");
