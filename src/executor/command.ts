@@ -15,18 +15,9 @@
 // and the `command-executor` capability spec.
 
 import { type ChildProcess, spawn as nodeSpawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import {
-  access,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { access, mkdir, mkdtemp, open, realpath, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -183,6 +174,25 @@ export interface CommandExecutorOptions {
    * SIGKILL at the timeout and abort is kept whatever the prefix runs.
    */
   launchPrefix?: readonly string[];
+  /**
+   * How a command's process group is signalled: the timeout, the abort, the shell's
+   * exit, an abandoned node and {@link killAllCommandGroups} all go through it. Unset,
+   * `process.kill(-pgid, signal)` with every error ignored, as before. An embedder whose
+   * `launchPrefix` runs the command as another user, which this process cannot signal,
+   * passes one that can reach that group. It must be synchronous and must not throw
+   * (a throw is caught and ignored), because it also runs from a `process.on("exit")`
+   * handler.
+   */
+  killGroup?: (pgid: number, signal: NodeJS.Signals) => void;
+  /**
+   * Awaited once every command of the node has settled (and its group was killed), before
+   * the `result_file` is read and `result.json` written. Unset, nothing runs. An embedder
+   * whose commands may leave a process that can still write the outputs dir uses it to
+   * take the directory back first, so the reads and writes below see a directory nothing
+   * else can change. A throw fails the node with reason `before_result: <message>`, and
+   * nothing is read or written.
+   */
+  beforeResult?: (ctx: RunContext) => Promise<void> | void;
 }
 
 /** Last `limit` bytes of `buf`, cut at a UTF-8 character boundary. */
@@ -246,17 +256,28 @@ class EventChannel {
   }
 }
 
-function killGroup(pid: number | undefined, signal: NodeJS.Signals): void {
+type GroupKiller = (pgid: number, signal: NodeJS.Signals) => void;
+
+const defaultKillGroup: GroupKiller = (pgid, signal) => {
+  process.kill(-pgid, signal);
+};
+
+function killGroup(
+  pid: number | undefined,
+  signal: NodeJS.Signals,
+  kill: GroupKiller = defaultKillGroup,
+): void {
   if (pid === undefined) return;
   try {
-    process.kill(-pid, signal);
+    kill(pid, signal);
   } catch {
-    // ESRCH: the group is already gone.
+    // ESRCH: the group is already gone. A custom killer's throw is ignored too.
   }
 }
 
-/** Process groups of commands that have been spawned and not yet settled. */
-const liveGroups = new Set<number>();
+/** Process groups of commands that have been spawned and not yet settled, each with
+ * the killer its executor was given. */
+const liveGroups = new Map<number, GroupKiller>();
 
 /**
  * Send `signal` (default SIGKILL) to the process group of every command this
@@ -271,7 +292,7 @@ const liveGroups = new Set<number>();
  * Nothing can run on SIGKILL of minifac itself: groups survive that.
  */
 export function killAllCommandGroups(signal: NodeJS.Signals = "SIGKILL"): void {
-  for (const pgid of liveGroups) killGroup(pgid, signal);
+  for (const [pgid, kill] of liveGroups) killGroup(pgid, signal, kill);
 }
 
 const FORWARDED_SIGNALS: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
@@ -365,6 +386,7 @@ function startCommand(
     captureStdout: boolean;
     abortSignal: AbortSignal | undefined;
     launchPrefix: readonly string[];
+    killGroup: GroupKiller;
   },
 ): RunningCommand {
   const channel = new EventChannel();
@@ -386,7 +408,8 @@ function startCommand(
     stdio: ["ignore", "pipe", "pipe"],
   });
   const pid = child.pid;
-  if (pid !== undefined) liveGroups.add(pid);
+  if (pid !== undefined) liveGroups.set(pid, opts.killGroup);
+  const kill = (signal: NodeJS.Signals): void => killGroup(pid, signal, opts.killGroup);
 
   const lineSplitter = (kind: "stdout" | "stderr") => {
     const decoder = new StringDecoder("utf8");
@@ -453,11 +476,11 @@ function startCommand(
       if (terminating) return;
       terminating = true;
       if (opts.launchPrefix.length > 0) {
-        killGroup(pid, "SIGKILL");
+        kill("SIGKILL");
         return;
       }
-      killGroup(pid, "SIGTERM");
-      graceTimer = setTimeout(() => killGroup(pid, "SIGKILL"), opts.killGraceMs);
+      kill("SIGTERM");
+      graceTimer = setTimeout(() => kill("SIGKILL"), opts.killGraceMs);
     };
 
     const timeoutTimer = setTimeout(
@@ -512,7 +535,7 @@ function startCommand(
       // The shell is gone; take whatever it left running in its group with
       // it. That also closes the pipes a backgrounded grandchild held open,
       // which `close` below waits for.
-      killGroup(pid, "SIGKILL");
+      kill("SIGKILL");
       // A process that left the group (setsid) can still hold a pipe; do
       // not wait on it forever.
       closeTimer = setTimeout(() => {
@@ -576,12 +599,69 @@ async function removeQuietly(dir: string | null): Promise<void> {
   if (dir !== null) await rm(dir, { recursive: true, force: true }).catch(() => {});
 }
 
+/** Open flags for the temp file `result.json` is written through: created here, never an
+ * existing file or a symlink in its place. */
+const RESULT_TEMP_FLAGS =
+  fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW;
+
+/**
+ * Write `result.json` by a temp file of an unpredictable name, created exclusively and
+ * without following a link, then renamed over the final name. Nothing already in the
+ * directory under the temp name (a file or a symlink) is ever opened or written through.
+ */
 async function writeResultAtomically(outputsDir: string, value: unknown): Promise<void> {
   await mkdir(outputsDir, { recursive: true });
   const final = path.join(outputsDir, "result.json");
-  const tmp = path.join(outputsDir, `.result.json.${process.pid}.tmp`);
-  await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  const tmp = path.join(outputsDir, `.result.json.${randomBytes(12).toString("hex")}.tmp`);
+  const handle = await open(tmp, RESULT_TEMP_FLAGS, 0o644);
+  try {
+    await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, "utf8");
+  } catch (err) {
+    await handle.close().catch(() => {});
+    await rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
+  await handle.close();
   await rename(tmp, final);
+}
+
+/** Open flags for reading a `result_file`: never through a link in the last component,
+ * and never blocking on a FIFO or a device. */
+const RESULT_READ_FLAGS = fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK;
+
+/**
+ * Read a declared result file that `realpath` has already placed inside the outputs dir.
+ * Opened without following a link and without blocking, then checked on the descriptor:
+ * it must be a regular file with a single link (a hard link can name a file from outside the
+ * outputs dir, which `realpath` would not reveal), no larger than {@link RESULT_FROM_MAX_BYTES} and the same file
+ * (device and inode) the resolved path names, so a path swapped after the check is refused
+ * rather than read.
+ */
+async function readResultText(realAbs: string): Promise<string> {
+  const handle = await open(realAbs, RESULT_READ_FLAGS);
+  try {
+    const st = await handle.stat();
+    if (!st.isFile()) throw new Error("not a regular file");
+    if (st.nlink > 1) throw new Error(`has ${st.nlink} links`);
+    if (st.size > RESULT_FROM_MAX_BYTES) {
+      throw new Error(`larger than ${RESULT_FROM_MAX_BYTES} bytes`);
+    }
+    const named = await stat(realAbs);
+    if (named.dev !== st.dev || named.ino !== st.ino) {
+      throw new Error("changed while it was opened");
+    }
+    const buf = Buffer.alloc(st.size + 1);
+    let length = 0;
+    while (length < buf.length) {
+      const { bytesRead } = await handle.read(buf, length, buf.length - length, length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    if (length > st.size) throw new Error("grew while it was read");
+    return buf.subarray(0, length).toString("utf8");
+  } finally {
+    await handle.close();
+  }
 }
 
 export class CommandExecutor implements NodeExecutor {
@@ -593,11 +673,15 @@ export class CommandExecutor implements NodeExecutor {
   private readonly killGraceMs: number;
   private readonly tailBytes: number;
   private readonly launchPrefix: readonly string[];
+  private readonly killGroup: GroupKiller;
+  private readonly beforeResult: CommandExecutorOptions["beforeResult"];
 
   constructor(options: CommandExecutorOptions = {}) {
     this.killGraceMs = options.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
     this.tailBytes = options.tailBytes ?? DEFAULT_TAIL_BYTES;
     this.launchPrefix = [...(options.launchPrefix ?? [])];
+    this.killGroup = options.killGroup ?? defaultKillGroup;
+    this.beforeResult = options.beforeResult;
     const launcher = this.launchPrefix[0];
     if (launcher !== undefined && !path.isAbsolute(launcher)) {
       throw new Error(
@@ -689,6 +773,7 @@ export class CommandExecutor implements NodeExecutor {
             captureStdout: spec.result_from === cmd.id,
             abortSignal: ctx.abortSignal,
             launchPrefix: this.launchPrefix,
+            killGroup: this.killGroup,
           });
           for await (const event of running.events) yield event;
           const out = await running.outcome;
@@ -733,11 +818,29 @@ export class CommandExecutor implements NodeExecutor {
     } finally {
       // Reached early only when the consumer stopped iterating: leave nothing
       // of the current command behind.
-      if (running !== null) killGroup(running.pid, "SIGKILL");
+      if (running !== null) killGroup(running.pid, "SIGKILL", this.killGroup);
       await removeQuietly(pycacheDir);
     }
     if (aborted && firstRed === null) firstRed = "aborted";
     if (aborted) errored = true;
+
+    if (this.beforeResult !== undefined) {
+      try {
+        await this.beforeResult(ctx);
+      } catch (err) {
+        yield {
+          kind: "status",
+          status: "failed",
+          meta: {
+            reason: "command_failed",
+            sentinel: `before_result: ${(err as Error).message}`,
+            commands: records,
+          },
+          outcome: "error",
+        };
+        return;
+      }
+    }
 
     // Emitted keys. A `result_from` command that never ran (an earlier red
     // stopped the node) emits nothing; a `result_file` that is absent while
@@ -799,7 +902,7 @@ export class CommandExecutor implements NodeExecutor {
       if (!isWithin(await realpath(outputsDir), realAbs)) {
         return `${label}: resolves outside run.outputs_dir`;
       }
-      text = await readFile(realAbs, "utf8");
+      text = await readResultText(realAbs);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT" && anyRed) return {};
       return `${label}: ${(err as Error).message}`;
